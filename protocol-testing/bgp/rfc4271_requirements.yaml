@@ -544,3 +544,45 @@ requirements:
     layer: update
     testable: true
     note: Already permitted by bgp_update_message_event around-block (no require on NLRI presence); annotation only
+  'rfc4271:8.2.1:session_attributes':
+    text: >-
+      Session attributes required (mandatory) for each connection are:
+      1) State 2) ConnectRetryCounter 3) ConnectRetryTimer
+      4) ConnectRetryTime 5) HoldTimer 6) HoldTime 7) KeepaliveTimer
+      8) KeepaliveTime. The state session attribute indicates the current
+      state of the BGP FSM. The ConnectRetryCounter indicates the number of
+      times a BGP peer has tried to establish a peer session.
+    section: '8.2.1'
+    level: MUST
+    layer: fsm
+    testable: true
+  'rfc4271:8.1.3':
+    text: >-
+      Event 9: ConnectRetryTimer_Expires. Definition: An event generated when
+      the ConnectRetryTimer expires. Status: Mandatory.
+    section: '8.1.3'
+    level: MUST
+    layer: timer
+    testable: true
+  'rfc4271:8.2.2:connect':
+    text: >-
+      In response to the ConnectRetryTimer_Expires event (Event 9), the local
+      system drops the TCP connection, restarts the ConnectRetryTimer, stops
+      the DelayOpenTimer and resets the timer to zero, initiates a TCP
+      connection to the other BGP peer, continues to listen for a connection
+      that may be initiated by the remote BGP peer, and stays in the Connect
+      state.
+    section: '8.2.2'
+    level: MUST
+    layer: fsm
+    testable: true
+    note: State transition lands with Task 1; Task 2 supplies the timer it depends on
+  'rfc4271:10:connect_retry_time':
+    text: >-
+      ConnectRetryTime is a mandatory FSM attribute that stores the initial
+      value for the ConnectRetryTimer. The suggested default value for the
+      ConnectRetryTime is 120 seconds.
+    section: '10'
+    level: MUST
+    layer: timer
+    testable: true
