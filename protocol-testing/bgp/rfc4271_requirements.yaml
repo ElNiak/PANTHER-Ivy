@@ -586,3 +586,37 @@ requirements:
     level: MUST
     layer: timer
     testable: true
+  'rfc4271:8.1.2':
+    text: >-
+      Event 2: ManualStop. Definition: Local system administrator manually
+      stops the peer connection. Status: Mandatory. In response to a ManualStop
+      event the local system drops the TCP connection, releases all BGP
+      resources, sets ConnectRetryCounter to zero, stops the ConnectRetryTimer
+      and sets ConnectRetryTimer to zero, and changes its state to Idle.
+    section: '8.1.2'
+    level: MUST
+    layer: fsm
+    testable: true
+  'rfc4271:8.1.4':
+    text: >-
+      Event 16 Tcp_CR_Acked and Event 17 TcpConnectionConfirmed indicate the
+      TCP connection has been established; Event 18 TcpConnectionFails
+      indicates the local system has received a TCP connection failure notice.
+      All three are Mandatory.
+    section: '8.1.4'
+    level: MUST
+    layer: fsm
+    testable: true
+  'rfc4271:8.2.2:active':
+    text: >-
+      If a TcpConnectionFails event (Event 18) is received in OpenSent, the
+      local system closes the BGP connection, restarts the ConnectRetryTimer,
+      continues to listen for a connection that may be initiated by the remote
+      BGP peer, and changes its state to Active. In the Active state, the
+      ConnectRetryTimer_Expires event (Event 9) restarts the ConnectRetryTimer
+      with the initial value, initiates a TCP connection to the other BGP peer,
+      continues to listen, and changes its state to Connect.
+    section: '8.2.2'
+    level: MUST
+    layer: fsm
+    testable: true
