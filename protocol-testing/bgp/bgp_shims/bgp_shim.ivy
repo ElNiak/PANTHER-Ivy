@@ -110,6 +110,14 @@ function header_payload : stream_data
 function header_length  : stream_pos
 function header_type    : bgp_message_type
 
+# isup/getsock/pend are deliberately left uninitialised — see the note above their
+# declarations: their ip.addr key is bv[32], so an explicit init enumerates 4B values.
+after init {
+    header_payload := stream_data.empty;
+    header_length  := 0;
+    header_type    := bgp_message_type.not_a_mess;
+}
+
 # Auto-send: wrap payload in BGP header, serialize, send on wire, reset state.
 # Called from each specific message event's after-block to make generation atomic
 # (one event = one message on the wire, no separate header event needed).

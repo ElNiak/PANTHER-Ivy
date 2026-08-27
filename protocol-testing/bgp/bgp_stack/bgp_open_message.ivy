@@ -94,6 +94,12 @@ function queued_opt_param_len : stream_pos
 
 relation open_message_recv(I:bgp_id)
 
+after init {
+    queued_opt_param := optional_parameter.arr.empty;
+    queued_opt_param_len := 0;
+    open_message_recv(I) := false;
+}
+
 
 object bgp_open_message = {
     type this = struct {

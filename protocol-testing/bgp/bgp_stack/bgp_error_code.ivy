@@ -58,6 +58,24 @@ object bgp_error_subcode = {
 function queued_suberror(C:bgp_id) : bgp_error_subcode
 function queued_error(C:bgp_id) : bgp_error_code
 
+# `bgp_error_subcode` is a variant parent with no null member, so an uninitialized
+# read yields the `__queued_suberror_nd` placeholder, whose sort clashes with
+# `queued_suberror(V0)` in the Ite the verifier builds for the NOTIFICATION guard
+# at bgp_notification_message.ivy:103. The sentinel is a header subcode carrying
+# not_a_mess, mirroring the queued_error sentinel below it.
+after init {
+    # The upcast must happen in a scalar assignment (the shape that works at the
+    # `queued_suberror(src) := f` handler below). Assigning the child variant
+    # straight into the unbound-C form makes the C++ backend build a
+    # hash_thunk<..., child>, which has no conversion to hash_thunk<..., parent>.
+    var hdr : bgp_error_subcode.type_bgp_header_error_subcode;
+    hdr.code := bgp_header_error_subcode.not_a_mess;
+    var none_sub : bgp_error_subcode;
+    none_sub := hdr;
+    queued_suberror(C) := none_sub;
+    queued_error(C) := bgp_error_code.not_a_mess;
+}
+
 object bgp_error_subcode = {
     ...
     object type_bgp_header_error_subcode = {

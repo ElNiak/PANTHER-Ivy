@@ -249,6 +249,16 @@ relation has_received_origin(C:bgp_id)
 after init {
     has_received_origin(C) := false;
     received_origin_value(C) := 0;
+    queued_path_attr(C) := path_attr.arr.empty;
+    num_queued_path_attr(C) := 0;
+    path_attr_size(C) := 0;
+    queued_segment_type(C, I) := 0;
+    queued_segment_value(C, I) := autonomous_system.arr.empty;
+    num_queued_segment_value(C, I) := 0;
+    num_queued_as_path(C) := 0;
+    origin_present(C) := false;
+    as_path_present(C) := false;
+    next_hop_present(C) := false;
 }
 
 object path_attr = {
@@ -304,6 +314,7 @@ relation has_received_as_path(C:bgp_id)
 
 after init {
     has_received_as_path(C) := false;
+    received_as_path_segments(C) := path_attr.as_path.as_path_segment.arr.empty;
 }
 
 object path_attr = {

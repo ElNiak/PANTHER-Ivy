@@ -87,10 +87,10 @@ relation acceptable_error(E:bgp_error_code)
 relation received_unexpected_notification
 
 after init {
+    is_errored(C) := false;
     notification_error_logged(C) := false;
     acceptable_error(E) := false;
     received_unexpected_notification := false;
-    queued_error(C) := bgp_error_code.not_a_mess;
 }
 
 around bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message) {
