@@ -663,7 +663,11 @@ def mk_variant_assign_clauses(lhs,rhs):
     drhs = substitute_ast(rhs,rn)
     nondet = n.suffix("_nd").skolem()
     if eqs:
-        nondet = Ite(And(*eqs),nondet,n(*dlhs.args))
+        # Apply the nondet symbol to the same placeholders as the else branch.
+        # `eqs` is non-empty only when some index is a bound term, which also
+        # guarantees dlhs.args is non-empty; without the application the two Ite
+        # branches carry different sorts (function vs. value) and Ite rejects them.
+        nondet = Ite(And(*eqs),nondet(*dlhs.args),n(*dlhs.args))
     lsort,rsort = lhs.sort,rhs.sort
     fmlas = [Iff(pto(lsort,rsort)(dlhs,Variable('X',rsort)),Equals(Variable('X',rsort),drhs))]
     for s in ivy_module.module.variants[lsort.name]:
