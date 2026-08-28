@@ -1844,3 +1844,105 @@
   ts: '2026-08-28T09:01:48.927052+00:00'
   type: decision
   workflow: refine
+- payload:
+    answer_count: 1
+    kind: question_answered
+    question_count: 1
+    record_id: 9efe5c4a8981
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T09:16:40.476556+00:00'
+  type: progress
+  workflow: refine
+- payload:
+    answer_count: 1
+    kind: question_answered
+    question_count: 1
+    record_id: 9233e30338f3
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T09:20:21.475992+00:00'
+  type: progress
+  workflow: refine
+- payload:
+    answer_count: 1
+    kind: question_answered
+    question_count: 1
+    record_id: 79d4581c7f0e
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T09:37:51.833489+00:00'
+  type: progress
+  workflow: refine
+- payload:
+    clean: true
+    phase_at_exit: t1-bgp-id-ordering-fix
+    reason: clean_stop
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T10:14:45.477723+00:00'
+  type: session_end
+  workflow: refine
+- payload:
+    answer_count: 1
+    kind: question_answered
+    question_count: 1
+    record_id: 8e0a417c2e39
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T11:46:47.805764+00:00'
+  type: progress
+  workflow: refine
+- payload:
+    clean: true
+    phase_at_exit: t1-bgp-id-ordering-fix
+    reason: stale_workflow
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T11:47:21.345573+00:00'
+  type: session_end
+  workflow: refine
+- payload:
+    answer_count: 1
+    kind: question_answered
+    question_count: 1
+    record_id: 39dbdeeb142c
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T11:54:14.773709+00:00'
+  type: progress
+  workflow: refine
+- payload:
+    duration_s: 10063
+    event: first_bgp_wire_run_since_2026-05-07
+    failed:
+      0_accept: bgp_update_message.ivy:119 require origin_present(src), is_LineInFinalizeAction=0
+        (generate-side)
+      1_join: ivy_bgp_speaker_behavior.ivy:107 require is_ivy_tester(src), is_LineInFinalizeAction=0
+        (generate-side)
+    iut_finding: "test 2: FRR replied to our UPDATE with Error 5 subcode 2 (FSM Error\
+      \ / Receive Unexpected Message in OpenConfirm) because the UPDATE preceded our\
+      \ own KEEPALIVE. Test PASSED anyway due to the acceptable_error(fsm_error) whitelist\
+      \ at bgp_speaker_test_update.ivy:37 \u2014 the error-whitelisting defect, now\
+      \ demonstrated live."
+    next_blocker: exported actions carry require preconditions the generator cannot
+      see, so the solver picks violating values and the run aborts; surface them in
+      before{ if _generating { require ... } } guards
+    note: masked for four months because nothing ever got past __init
+    output_dir: outputs/2026-08-28_11-03-29
+    passed:
+    - 2_BGP_UPDATE_Compliance
+    - 3_BGP_Error_Handling__Cease_
+    verdict: 2 passed / 2 failed
+    wire_evidence:
+      conclusion: 'both passes non-vacuous: session established and the message under
+        test transmitted'
+      frr_ip: 172.18.0.2
+      method: tshark -Y bgp on frr_server.pcap
+      test2: FRR 2 OPEN + 1 NOTIFICATION + 3 KEEPALIVE; tester 1 OPEN + 1 UPDATE +
+        1 KEEPALIVE
+      test3: FRR 1 OPEN + 1 KEEPALIVE; tester 1 OPEN + 1 NOTIFICATION + 3 KEEPALIVE
+      tester_ip: 172.18.0.3
+    z3_banner_counts:
+      0_accept: 39
+      1_join: 8
+      2_update: 137
+      3_cease: 11753
+      note: was exactly 1 on every run for four months; each gen::add prints one
+  phase: t1-bgp-id-ordering-fix
+  ts: '2026-08-28T11:57:49.263322+00:00'
+  type: progress
+  workflow: refine
