@@ -29,6 +29,12 @@ action endpoint_to_pid(src:bgp_id) returns (pid:endpoint_id) = {
 function net_ep_to_bgpid(E:endpoint_id) : bgp_id
 function net_ep_to_addr(E:endpoint_id) : ip.addr
 
+# Numeric image of a BGP Identifier [rfc4271:4.2], grounding the §6.8.2
+# higher-ID-wins comparison in collision_detect (bgp_stack/bgp_fsm.ivy). Held as
+# a separate function because bgp_id must stay uninterpreted to avoid 4B-iteration
+# init loops -- see the rationale on `type bgp_id` in bgp_utils/bgp_type.ivy.
+function bgp_id_num(X:bgp_id) : ip.addr
+
 after init {
     net_ep_to_bgpid(endpoint_id.ivy_speaker)    := bgp_ivy_instance_b.bgpid;
     net_ep_to_bgpid(endpoint_id.ivy_speaker_c)  := bgp_ivy_instance_c.bgpid;
@@ -36,6 +42,11 @@ after init {
     net_ep_to_addr(endpoint_id.ivy_speaker)     := bgp_ivy_instance_b.ep.addr;
     net_ep_to_addr(endpoint_id.ivy_speaker_c)   := bgp_ivy_instance_c.ep.addr;
     net_ep_to_addr(endpoint_id.impl_speaker)    := bgp_impl_instance.ep.addr;
+    # [rfc4271:1.1] "A given BGP speaker sets the value of its BGP Identifier to
+    # an IP address assigned to that BGP speaker."
+    bgp_id_num(bgp_ivy_instance_b.bgpid)        := bgp_ivy_instance_b.ep.addr;
+    bgp_id_num(bgp_ivy_instance_c.bgpid)        := bgp_ivy_instance_c.ep.addr;
+    bgp_id_num(bgp_impl_instance.bgpid)         := bgp_impl_instance.ep.addr;
 }
 
 action socket_endpoint(s:net.socket) returns (src:bgp_id) = {
