@@ -11,6 +11,15 @@ include random_value
 # generator guards work across either tester leg.
 
 # True if `id` is one of the tester's two legs (B or C).
+#
+# NEVER call this from a generator precondition (`if _generating { require ... }`).
+# Ivy cannot encode an action call into the Z3 constraint set: it emits
+# `loc = ___ivy_choose(...); loc = is_ivy_tester(src); ivy_assume(loc, ...)`, so the
+# solver picks `src` freely and the assumption is only checked at runtime, aborting
+# the run. With three bgp_ids and two tester legs that aborted ~1 run in 3 and killed
+# bgp_speaker_test_join on 2026-08-28. Generator guards inline the disjunction instead,
+# which compiles to `ivy_assume((src == ... || src == ...))` and does reach the solver.
+# This action remains correct for ordinary action bodies (see dst_is_generated below).
 action is_ivy_tester(id:bgp_id) returns (res:bool) = {
     res := id = bgp_ivy_instance_b.bgpid | id = bgp_ivy_instance_c.bgpid;
 }
@@ -104,7 +113,7 @@ action dst_is_generated(dst:bgp_id) returns (res:bool) = {
 
 before bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message){
     if _generating {
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
         require header_length > 0; # [rfc4271:4.1:length]
         require header_payload.end > 0;
@@ -121,7 +130,7 @@ before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message
     if _generating {
         header_type   := bgp_message_type.open_mess;
         require header_length = 0;
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
         require header_payload.end = 0;
         require bgp_message.pversion = 4; # [rfc4271:6.2:version]
@@ -140,7 +149,7 @@ before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message
 before bgp_update_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_update_message){
     if _generating {
         require header_length = 0;
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
         require header_payload.end = 0;
         header_type   := bgp_message_type.update_mess;
@@ -167,7 +176,7 @@ before bgp_update_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_update_mes
 before bgp_keepalive_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_keepalive_message){
     if _generating {
         require header_length = 0;
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
         require header_payload.end = 0;
         header_type   := bgp_message_type.keepalive_mess;
@@ -179,7 +188,7 @@ before bgp_keepalive_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_keepali
 before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message){
     if _generating {
         require header_length = 0;
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
         require header_payload.end = 0;
         require bgp_message.data.end = 0;
@@ -190,21 +199,21 @@ before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
 
 before path_attr.origin.handle(f:path_attr.origin, src:bgp_id, dst:bgp_id, e:bgp_message_type) {
     if _generating {
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
     }
 }
 
 before path_attr.as_path.handle(f:path_attr.as_path, src:bgp_id, dst:bgp_id, e:bgp_message_type) {
     if _generating {
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
     }
 }
 
 before path_attr.next_hop.handle(f:path_attr.next_hop, src:bgp_id, dst:bgp_id, e:bgp_message_type) {
     if _generating {
-        require is_ivy_tester(src);
+        require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
         require dst = bgp_impl_instance.bgpid;
     }
 }
@@ -212,7 +221,7 @@ before path_attr.next_hop.handle(f:path_attr.next_hop, src:bgp_id, dst:bgp_id, e
 action speaker_send_event(src:bgp_id, dst:bgp_id, end : stream_pos)
 
 around speaker_send_event {
-    require is_ivy_tester(src);
+    require src = bgp_ivy_instance_b.bgpid | src = bgp_ivy_instance_c.bgpid;
     require dst = bgp_impl_instance.bgpid;
     # require bgp_length = ping_packet_end;
     # require bgp_length < end & end <= http_response.end;
