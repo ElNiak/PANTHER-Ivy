@@ -1,8 +1,8 @@
 ---
 protocol: bgp
 version: unknown
-mode: idle
-phase: 0
+mode: scaffold
+phase: t3-decision-process
 journal_pointer: .panther-ivy/workflow-journal.yaml#null
 last_verify:
   status: NOT_RUN
