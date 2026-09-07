@@ -15,6 +15,78 @@ requirements:
     level: MUST
     layer: handshake
     testable: true
+  'rfc4271:4.2:hold_timer_calc':
+    text: >-
+      Upon receipt of an OPEN message, a BGP speaker MUST calculate the value
+      of the Hold Timer by using the smaller of its configured Hold Time and
+      the Hold Time received in the OPEN message.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2.3':
+    text: >-
+      An implementation MAY reject connections on the basis of the Hold Time.
+    section: '4.2'
+    level: MAY
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:version':
+    text: >-
+      This 1-octet unsigned integer indicates the protocol version number of
+      the message. The current BGP version number is 4.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:my_as':
+    text: >-
+      This 2-octet unsigned integer indicates the Autonomous System number of
+      the sender.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:bgp_id':
+    text: >-
+      This 4-octet unsigned integer indicates the BGP Identifier of the
+      sender. A given BGP speaker sets the value of its BGP Identifier to an
+      IP address that is assigned to that BGP speaker. The value of the BGP
+      Identifier is determined upon startup and is the same for every local
+      interface and BGP peer.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_len':
+    text: >-
+      This 1-octet unsigned integer indicates the total length of the Optional
+      Parameters field in octets. If the value of this field is zero, no
+      Optional Parameters are present.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_tlv':
+    text: >-
+      This field contains a list of optional parameters, in which each
+      parameter is encoded as a <Parameter Type, Parameter Length, Parameter
+      Value> triplet.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_tlv_widths':
+    text: >-
+      Parameter Type is a one octet field that unambiguously identifies
+      individual parameters. Parameter Length is a one octet field that
+      contains the length of the Parameter Value field in octets. Parameter
+      Value is a variable length field that is interpreted according to the
+      value of the Parameter Type field.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
   'rfc4271:4.3':
     text: >-
       UPDATE messages are used to transfer routing information between
