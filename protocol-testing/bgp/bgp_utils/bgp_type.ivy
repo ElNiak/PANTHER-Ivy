@@ -6,6 +6,7 @@
 #       its BGP Identifier to an IP address assigned to that BGP speaker.
 #       The value of the BGP Identifier is determined upon startup and is
 #       the same for every local interface and BGP peer. [rfc4271:1.1]
+#       [rfc4271:4.2:bgp_id] states the same field semantics in the OPEN layout.
 # §6.8.2 higher-ID-wins arbitration compares the 4-octet Identifiers as
 # integers. That comparison is grounded in `bgp_id_num`, declared beside
 # net_ep_to_addr in bgp_entities/ivy_bgp_speaker_behavior.ivy (this file has no
