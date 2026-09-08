@@ -6,6 +6,23 @@
   "workspace_root_offset": "../..",
   "workspace_layers": [
     {
+      "id": "quic",
+      "include_paths": [
+        "protocol-testing/quic/quic_stack",
+        "protocol-testing/quic/quic_utils",
+        "protocol-testing/quic/tls_stack",
+        "protocol-testing/quic/quic_shims",
+        "protocol-testing/quic/quic_config",
+        "protocol-testing/quic/quic_entities",
+        "protocol-testing/quic/quic_entities_behavior",
+        "protocol-testing/quic/quic_extensions",
+        "protocol-testing/quic/quic_fsm",
+        "protocol-testing/quic/quic_recovery",
+        "protocol-testing/quic/quic_attacks_stack"
+      ],
+      "priority": 1
+    },
+    {
       "id": "apt",
       "include_paths": [
         "protocol-testing/apt/apt_entities",
@@ -19,12 +36,13 @@
         "protocol-testing/apt/apt_protocols/minip",
         "protocol-testing/apt/apt_protocols/tls"
       ],
-      "priority": 1
+      "priority": 2,
+      "depends_on": ["quic"]
     },
     {
       "id": "apt_tests",
       "include_paths": ["protocol-testing/apt/apt_tests"],
-      "priority": 2,
+      "priority": 3,
       "depends_on": ["apt"]
     }
   ],
