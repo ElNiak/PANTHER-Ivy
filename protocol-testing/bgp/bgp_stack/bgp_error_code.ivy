@@ -120,7 +120,6 @@ object bgp_error_subcode = {
 
 # Connect error detection to NOTIFICATION path [rfc4271:6.6]
 after bgp_error_subcode.type_bgp_header_error_subcode.handle {
-    require true; # [rfc4271:6.6]
     is_errored(src) := true;
     queued_error(src) := bgp_error_code.header_mess_error;
 }

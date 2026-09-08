@@ -73,7 +73,6 @@ after net.accept {
 # Dual-purpose event: src/dst semantics flip between send and recv paths
 # (see feedback_ivy_event_semantics), so guards use disjunctive (src,dst)|(dst,src).
 before bgp_open_message_event {
-    require true; # [rfc4271:8.2.1]
     require conn_state(src, dst) = bgp_connection_state.open_sent
           | conn_state(src, dst) = bgp_connection_state.open_confirm
           | conn_state(dst, src) = bgp_connection_state.open_sent
@@ -90,7 +89,6 @@ before bgp_open_message_event {
 # Capture the prior state so the OpenConfirm-collision branch only fires
 # on a genuine collision, not a just-promoted-from-OpenSent state.
 after bgp_open_message_event {
-    require true; # [rfc4271:8.2.2:opensent]
     var prior := conn_state(dst, src);
     if prior = bgp_connection_state.open_sent {
         conn_state(dst, src) := bgp_connection_state.open_confirm;
@@ -153,7 +151,7 @@ before bgp_keepalive_message_event {
     require conn_state(src, dst) = bgp_connection_state.open_confirm
           | conn_state(src, dst) = bgp_connection_state.established
           | conn_state(dst, src) = bgp_connection_state.open_confirm
-          | conn_state(dst, src) = bgp_connection_state.established;
+          | conn_state(dst, src) = bgp_connection_state.established; # [rfc4271:8.2.2:openconfirm]
 }
 
 # OpenConfirm -> Established on receiving KEEPALIVE [rfc4271:8.2.2]
@@ -166,9 +164,8 @@ after bgp_keepalive_message_event {
 
 # UPDATE valid when either side is in Established [rfc4271:9]
 before bgp_update_message_event {
-    require true; # [rfc4271:9]
     require conn_state(src, dst) = bgp_connection_state.established
-          | conn_state(dst, src) = bgp_connection_state.established;
+          | conn_state(dst, src) = bgp_connection_state.established; # [rfc4271:9]
 }
 
 # NOTIFICATION -> both peers to Idle [rfc4271:8.2.2]
@@ -223,17 +220,4 @@ after connect_retry_timer_expired {
     conn_state(src, D) := bgp_connection_state.connect
                           if conn_state(src, D) = bgp_connection_state.active
                           else conn_state(src, D); # [rfc4271:8.2.2:active]
-}
-
-# FSM guards for timer actions (avoid circular include with bgp_time.ivy).
-# Timer-running gate lives in bgp_time.ivy:61 (hold_timer_running(src)) and
-# bgp_time.ivy:74 (keepalive_timer_running(src)); those guards already ensure
-# the timer only fires when an active connection exists, so the FSM-layer
-# state check is redundant and is relaxed to `require true` under 2-arity.
-before hold_timer_expired {
-    require true; # [rfc4271:8.2.2:holdtimer] -- state check via bgp_time.ivy:61
-}
-
-before keepalive_timer_expired {
-    require true; # [rfc4271:10] -- state check via bgp_time.ivy:74
 }
