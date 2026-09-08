@@ -156,10 +156,12 @@ before bgp_keepalive_message_event {
 
 # OpenConfirm -> Established on receiving KEEPALIVE [rfc4271:8.2.2]
 after bgp_keepalive_message_event {
-    require true; # [rfc4271:8.2.2:openconfirm]
     if conn_state(dst, src) = bgp_connection_state.open_confirm {
         conn_state(dst, src) := bgp_connection_state.established;
-    }
+    };
+    # A KEEPALIVE never leaves the receiver in OpenConfirm: §8.2.2 makes the
+    # transition to Established mandatory, not conditional.
+    require conn_state(dst, src) ~= bgp_connection_state.open_confirm; # [rfc4271:8.2.2:openconfirm]
 }
 
 # UPDATE valid when either side is in Established [rfc4271:9]

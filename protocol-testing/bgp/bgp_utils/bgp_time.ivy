@@ -9,6 +9,12 @@ function hold_time(C:bgp_id) : seconds
 # Keepalive interval = hold_time / 3 [rfc4271:10]
 function keepalive_time(C:bgp_id) : seconds
 
+# [rfc4271:10] The one-third ratio holds at every reachable state, not merely at
+# the moment of negotiation below. Stated as a standing invariant rather than a
+# guard on keepalive_timer_expired: that action is export-only, so a `require`
+# there is never discharged by the verifier and would only filter generation.
+invariant hold_time(C) = 0 | keepalive_time(C) = hold_time(C) / 3
+
 # Timer liveness state
 relation hold_timer_running(C:bgp_id)
 relation keepalive_timer_running(C:bgp_id)
