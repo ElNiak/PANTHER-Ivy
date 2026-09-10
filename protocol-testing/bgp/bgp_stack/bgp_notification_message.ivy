@@ -111,6 +111,21 @@ around bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
             bgp_message.error_code = bgp_error_code.cease_error; # [rfc4271:6.7]
     ...
     require isup(bgpid_to_endpoint(src));
+# Every error that arms the NOTIFICATION path must also queue the code that will
+# be sent [rfc4271:6.5]. The generate guard below requires
+# `error_code = queued_error(src)` while the unconditional six-code require
+# forbids the `not_a_mess` sentinel, so a speaker that is errored with nothing
+# queued can emit NO NOTIFICATION AT ALL -- the two constraints are unsatisfiable
+# together and the exported event is silently never chosen.
+#
+# This is a real checkable predicate, not a structural witness: it is exactly the
+# coupling that hold_timer_expired violated (it set is_errored without
+# queued_error, making the §6.5 Hold Timer Expired NOTIFICATION unreachable), and
+# it fails inductively on any future error path that repeats the mistake. All
+# arming sites -- the three message-error handlers in bgp_error_code.ivy and
+# hold_timer_expired in bgp_utils/bgp_time.ivy -- now set both fields together.
+invariant is_errored(C) -> queued_error(C) ~= bgp_error_code.not_a_mess
+
     if ~_generating {
         require acceptable_error(bgp_message.error_code); # [rfc4271:6]
     };

@@ -76,7 +76,7 @@ after bgp_update_message_event {
 action hold_timer_expired(src:bgp_id)
 
 before hold_timer_expired {
-    require hold_timer_running(src); # [rfc4271:8.2.2:holdtimer, rfc4271:6.5]
+    require hold_timer_running(src); # [rfc4271:8.2.2:holdtimer]
 }
 
 after hold_timer_expired {
@@ -90,6 +90,32 @@ after hold_timer_expired {
 }
 
 # ConnectRetryTimer expiry, Event 9 [rfc4271:8.1.3]
+    # [rfc4271:6.5] "If a system does not receive successive KEEPALIVE, UPDATE,
+    # and/or NOTIFICATION messages within the period specified in the Hold Time
+    # field of the OPEN message, then the NOTIFICATION message with the Hold Timer
+    # Expired Error Code is sent and the BGP connection is closed."
+    #
+    # The "connection is closed" half is discharged by the conn_state reset in
+    # bgp_fsm.ivy and the timer stops above. This assignment supplies the other
+    # half. Setting is_errored alone is NOT enough: the generate guard at
+    # bgp_notification_message.ivy requires error_code = queued_error(src), and
+    # without this line queued_error keeps its `not_a_mess` init sentinel -- which
+    # the unconditional six-code require in that same block forbids. The two are
+    # unsatisfiable together, so before this fix the tester could never emit the
+    # NOTIFICATION §6.5 mandates. Mirrors the three message-error paths in
+    # bgp_error_code.ivy, each of which sets is_errored and queued_error together.
+    queued_error(src) := bgp_error_code.hold_timer_expire; # [rfc4271:6.5]
+    # [rfc4271:6.5] defines no subcodes for Hold Timer Expired, so reset the queued
+    # subcode to the same none sentinel `after init` installs -- otherwise a stale
+    # subcode from an earlier message error would be forced onto this NOTIFICATION.
+    # The upcast must go through a scalar local: assigning the child variant
+    # straight into a parent-sorted position makes the C++ backend build a
+    # hash_thunk it cannot convert (see the `after init` note in bgp_error_code.ivy).
+    var hdr : bgp_error_subcode.type_bgp_header_error_subcode;
+    hdr.code := bgp_header_error_subcode.not_a_mess;
+    var none_sub : bgp_error_subcode;
+    none_sub := hdr;
+    queued_suberror(src) := none_sub;
 action connect_retry_timer_expired(src:bgp_id)
 
 before connect_retry_timer_expired {

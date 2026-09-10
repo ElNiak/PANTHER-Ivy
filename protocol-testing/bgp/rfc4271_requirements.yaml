@@ -205,13 +205,47 @@ requirements:
     testable: true
   'rfc4271:6.5':
     text: >-
-      If a system does not receive successive KEEPALIVE, UPDATE, or
-      NOTIFICATION messages within the negotiated Hold Time, it sends
-      NOTIFICATION with Hold Timer Expired Error Code.
+      If a system does not receive successive KEEPALIVE, UPDATE, and/or
+      NOTIFICATION messages within the period specified in the Hold Time field
+      of the OPEN message, then the NOTIFICATION message with the Hold Timer
+      Expired Error Code is sent and the BGP connection is closed.
     section: '6.5'
     level: MUST
     layer: error
     testable: true
+    note: >-
+      Two obligations. CLOSE half: bgp_stack/bgp_fsm.ivy `after
+      hold_timer_expired` drives conn_state(src, D) to idle for every one of
+      src's sessions, and bgp_utils/bgp_time.ivy stops the hold and keepalive
+      timers and increments the ConnectRetryCounter. This half was already
+      enforced. NOTIFY half: bgp_utils/bgp_time.ivy `after hold_timer_expired`
+      now sets queued_error(src) := hold_timer_expire, which is what makes the
+      generate guard `error_code = queued_error(src)` in
+      bgp_stack/bgp_notification_message.ivy select error code 4. Before that
+      assignment queued_error kept its not_a_mess init sentinel, which the
+      unconditional six-code require in the same block forbids -- an
+      unsatisfiable pair, so the §6.5 NOTIFICATION was UNREACHABLE and the
+      exported event was silently never chosen. The regression dates to
+      d7061446, which added the queued_error coupling without updating the
+      hold-timer path. Backed by a checkable predicate, not a structural
+      witness: `invariant is_errored(C) -> queued_error(C) ~= not_a_mess` in
+      bgp_notification_message.ivy fails inductively on any error path that
+      arms NOTIFICATION without queueing a code. NOT YET DISCHARGED by
+      ivy_verify -- BGP isolate `this` walls at 600s, and the invariant has
+      only been typechecked. That typecheck claim is now backed by evidence
+      (2026-09-09, local ivyc gate on bgp_speaker_test_error, the only test that
+      exports hold_timer_expired): the Ivy frontend is clean and codegen
+      completes, emitting `queued_error[src] = bgp_error_code__hold_timer_expire`
+      and the `bgp_message.error_code == queued_error(src)` coupling (line 136
+      compiles to BOTH an ivy_assert and an ivy_assume; the assume is the
+      generate-side form that constrains what the tester emits, the assert is the
+      environment-side check). This also clears the queued_suberror upcast, most
+      likely to trip the backend's hash_thunk conversion. Compile tier ONLY -- an
+      emitted .cpp says the predicate is well-sorted and reachable in codegen, it
+      says NOTHING about the invariant holding inductively. NO IUT-side test
+      provokes hold-timer expiry: every acceptable_error(hold_timer_expire) site
+      is noise tolerance, not an assertion, so wire-level §6.5 conformance
+      remains unmeasured.
   'rfc4271:6.8.1':
     text: >-
       In the event of connection collision, one of the connections MUST be
