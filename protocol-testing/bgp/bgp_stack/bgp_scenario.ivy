@@ -5,4 +5,9 @@
 # Each scenario represents an RFC-valid message template. Z3 picks a
 # scenario (finite enum); the builder constructs the message deterministically.
 
-type update_scenario = {announce_single, announce_multihop, withdraw_single, replace_route, empty_update}
+# malformed_attr_list is the only RFC-INVALID scenario in this enum: it declares a
+# Withdrawn Routes Length far larger than the message can hold, to exercise
+# [rfc4271:6.3] Malformed Attribute List on the receiving speaker. Any test that
+# exports generate_update without pinning `scen` must exclude it explicitly --
+# see bgp_speaker_test_update.ivy's before-block.
+type update_scenario = {announce_single, announce_multihop, withdraw_single, replace_route, empty_update, malformed_attr_list}

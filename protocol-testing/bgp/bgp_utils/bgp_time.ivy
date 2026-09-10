@@ -21,7 +21,12 @@ relation keepalive_timer_running(C:bgp_id)
 
 # ConnectRetry session attributes [rfc4271:8.2.1]. RFC 4271 lists eight mandatory
 # per-connection attributes; these are the three the model was missing.
-function connect_retry_time(C:bgp_id)    : seconds     # [rfc4271:8.2.1]
+# These three declarations, together with hold/keepalive above, realize the
+# mandatory session-attribute list. STRUCTURAL witness only: a declaration is not
+# a checkable predicate, so the tag earns coverage credit without adding
+# verification strength. Marked `witness: structural` in rfc4271_requirements.yaml
+# so an audit discounts it.
+function connect_retry_time(C:bgp_id)    : seconds     # [rfc4271:8.2.1] [rfc4271:8.2.1:session_attributes]
 function connect_retry_counter(C:bgp_id) : retry_count # [rfc4271:8.2.1]
 relation connect_retry_timer_running(C:bgp_id)         # [rfc4271:8.2.1]
 
@@ -30,7 +35,9 @@ after init {
     keepalive_time(C) := 60;
     hold_timer_running(C) := false;
     keepalive_timer_running(C) := false;
-    connect_retry_time(C) := 120;    # [rfc4271:10] suggested default
+    # STRUCTURAL witness: an assignment, not a checkable predicate. See the note
+    # on the declarations above and `witness: structural` in the manifest.
+    connect_retry_time(C) := 120;    # [rfc4271:10] suggested default [rfc4271:10:connect_retry_time]
     connect_retry_counter(C) := 0;   # [rfc4271:8.2.1]
     # Connect is entered at startup, so the timer is live from init. Gating this
     # on a receive-set flag instead deadlocks generation: the single-threaded
@@ -83,13 +90,6 @@ after hold_timer_expired {
     hold_timer_running(src) := false;
     keepalive_timer_running(src) := false;
     is_errored(src) := true;
-    # [rfc4271:8.2.2:holdtimer] "sets the ConnectRetryTimer to zero, ... increments
-    # the ConnectRetryCounter, ... changes its state to Idle."
-    connect_retry_timer_running(src) := false;
-    connect_retry_counter(src) := connect_retry_counter(src) + 1;
-}
-
-# ConnectRetryTimer expiry, Event 9 [rfc4271:8.1.3]
     # [rfc4271:6.5] "If a system does not receive successive KEEPALIVE, UPDATE,
     # and/or NOTIFICATION messages within the period specified in the Hold Time
     # field of the OPEN message, then the NOTIFICATION message with the Hold Timer
@@ -116,6 +116,13 @@ after hold_timer_expired {
     var none_sub : bgp_error_subcode;
     none_sub := hdr;
     queued_suberror(src) := none_sub;
+    # [rfc4271:8.2.2:holdtimer] "sets the ConnectRetryTimer to zero, ... increments
+    # the ConnectRetryCounter, ... changes its state to Idle."
+    connect_retry_timer_running(src) := false;
+    connect_retry_counter(src) := connect_retry_counter(src) + 1;
+}
+
+# ConnectRetryTimer expiry, Event 9 [rfc4271:8.1.3]
 action connect_retry_timer_expired(src:bgp_id)
 
 before connect_retry_timer_expired {

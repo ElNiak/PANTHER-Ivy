@@ -86,12 +86,45 @@ relation notification_error_logged(C:bgp_id) # [rfc4271:6.4]
 relation acceptable_error(E:bgp_error_code)
 relation received_unexpected_notification
 
+# Receive-side subcode oracle [rfc4271:6.3]. `acceptable_error` above constrains only the
+# error CODE; nothing in the model has ever constrained a received error SUBCODE, so even
+# the two live subcodes (invalid_origin_attribute, invalid_next_hop_attribute) are checked
+# on the generate side only.
+#
+# Both relations are keyed on the ENUM sort `bgp_update_error_subcode`, never on the
+# variant parent `bgp_error_subcode`: an unbound assignment over the parent builds a
+# hash_thunk with no parent conversion (see the `after init` note in bgp_error_code.ivy).
+#
+#   acceptable_update_suberror -- per-value whitelist, fails fast on an unexpected subcode.
+#   received_update_suberror   -- records what actually arrived, so a test's `_finalize`
+#                                 can assert positively. A test that only whitelists has
+#                                 no way to distinguish "right subcode" from "silence".
+relation acceptable_update_suberror(S:bgp_update_error_subcode)
+relation received_update_suberror(S:bgp_update_error_subcode)
+
 after init {
     is_errored(C) := false;
     notification_error_logged(C) := false;
     acceptable_error(E) := false;
     received_unexpected_notification := false;
+    acceptable_update_suberror(S) := false;
+    received_update_suberror(S) := false;
 }
+
+# Every error that arms the NOTIFICATION path must also queue the code that will
+# be sent [rfc4271:6.5]. The generate guard below requires
+# `error_code = queued_error(src)` while the unconditional six-code require
+# forbids the `not_a_mess` sentinel, so a speaker that is errored with nothing
+# queued can emit NO NOTIFICATION AT ALL -- the two constraints are unsatisfiable
+# together and the exported event is silently never chosen.
+#
+# This is a real checkable predicate, not a structural witness: it is exactly the
+# coupling that hold_timer_expired violated (it set is_errored without
+# queued_error, making the §6.5 Hold Timer Expired NOTIFICATION unreachable), and
+# it fails inductively on any future error path that repeats the mistake. All
+# arming sites -- the three message-error handlers in bgp_error_code.ivy and
+# hold_timer_expired in bgp_utils/bgp_time.ivy -- now set both fields together.
+invariant is_errored(C) -> queued_error(C) ~= bgp_error_code.not_a_mess
 
 around bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message) {
     require isup(bgpid_to_endpoint(src));
@@ -111,23 +144,30 @@ around bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
             bgp_message.error_code = bgp_error_code.cease_error; # [rfc4271:6.7]
     ...
     require isup(bgpid_to_endpoint(src));
-# Every error that arms the NOTIFICATION path must also queue the code that will
-# be sent [rfc4271:6.5]. The generate guard below requires
-# `error_code = queued_error(src)` while the unconditional six-code require
-# forbids the `not_a_mess` sentinel, so a speaker that is errored with nothing
-# queued can emit NO NOTIFICATION AT ALL -- the two constraints are unsatisfiable
-# together and the exported event is silently never chosen.
-#
-# This is a real checkable predicate, not a structural witness: it is exactly the
-# coupling that hold_timer_expired violated (it set is_errored without
-# queued_error, making the §6.5 Hold Timer Expired NOTIFICATION unreachable), and
-# it fails inductively on any future error path that repeats the mistake. All
-# arming sites -- the three message-error handlers in bgp_error_code.ivy and
-# hold_timer_expired in bgp_utils/bgp_time.ivy -- now set both fields together.
-invariant is_errored(C) -> queued_error(C) ~= bgp_error_code.not_a_mess
-
     if ~_generating {
         require acceptable_error(bgp_message.error_code); # [rfc4271:6]
+        # [rfc4271:6.3] "All errors detected while processing the UPDATE message MUST be
+        # indicated by sending the NOTIFICATION message with the Error Code UPDATE Message
+        # Error. The error subcode elaborates on the specific nature of the error."
+        #
+        # The subcode arrives with the variant-parent sort, and the model has no downcast
+        # site of its own, so compare against a value we construct. The upcast must go
+        # through a scalar local (`mal_parent`) -- assigning the child straight into a
+        # parent-sorted position makes the C++ backend build a hash_thunk it cannot
+        # convert; see the `after init` note in bgp_error_code.ivy.
+        #
+        # bgp_deser_notification.ivy:82 selects this variant precisely when the wire
+        # error_code is 3, so a conformant peer's NOTIFICATION really does land here.
+        if bgp_message.error_code = bgp_error_code.update_mess_error {
+            var mal : bgp_error_subcode.type_bgp_update_error_subcode;
+            mal.code := bgp_update_error_subcode.malformed_attribute_list;
+            var mal_parent : bgp_error_subcode;
+            mal_parent := mal;
+            if bgp_message.error_subcode = mal_parent {
+                received_update_suberror(bgp_update_error_subcode.malformed_attribute_list) := true;
+                require acceptable_update_suberror(bgp_update_error_subcode.malformed_attribute_list)
+            }
+        }
     };
     notification_error_logged(dst) := true; # [rfc4271:6.4]
 }

@@ -74,6 +74,19 @@ after bgp_keepalive_message_event {
     }
 }
 
+# This test is the only generate_update exporter that does NOT pin `scen` (the other
+# three pin at bgp_speaker_test_update_withdraw.ivy:53, _announce.ivy:46,
+# _replace.ivy:58), so it inherits every scenario the enum gains. Exclude the
+# deliberately RFC-invalid one: it exists to provoke NOTIFICATION(update_mess_error,
+# malformed_attribute_list) [rfc4271:6.3], which is not in this test's acceptable_error
+# set and would abort the run at bgp_notification_message.ivy:115 on receive.
+# Malformed-UPDATE coverage lives in bgp_speaker_test_update_malformed.ivy.
+before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
+    if _generating {
+        require scen ~= malformed_attr_list;
+    }
+}
+
 # Track UPDATE generation via the scenario builder
 after generate_update {
     if _generating {

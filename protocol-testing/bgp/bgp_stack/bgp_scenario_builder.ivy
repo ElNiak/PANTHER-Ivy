@@ -101,6 +101,26 @@ implement generate_update {
         msg.withdraw_routes_len := 4;
         # NLRI stays empty (already set above) — withdraw-only message.
     };
+    if scen = malformed_attr_list {
+        # [rfc4271:6.3] "If the Withdrawn Routes Length or Total Attribute Length is
+        # too large (i.e., if Withdrawn Routes Length + Total Attribute Length + 23
+        # exceeds the message Length), then the Error Subcode MUST be set to
+        # Malformed Attribute List."
+        #
+        # Declare 100 octets of withdrawn routes while emitting none. The arrays keep
+        # the defaults set above (withdraw_routes empty, path_attrs empty, NLRI len 0),
+        # so bgp_ser_update.ivy writes the declared 2-octet value from the struct at :84
+        # and then takes the empty-array close_list fast path at :450-452 — no prefix
+        # bytes are emitted and the serializer state machine stays in sync.
+        #
+        # The receiving speaker must then find 100 + 0 + 23 > the message Length and
+        # answer NOTIFICATION(update_mess_error, malformed_attribute_list).
+        #
+        # The Length itself is lowered by the test's own before-clause on
+        # bgp_update_message_event; ivy_bgp_speaker_behavior.ivy:169 would otherwise
+        # derive a self-consistent 123 from this very field.
+        msg.withdraw_routes_len := 100;
+    };
     if scen = replace_route {
         # Same NLRI=192.168.1.0/24 as announce_single, but with differing
         # path attributes (ORIGIN=INCOMPLETE instead of IGP) to exercise
