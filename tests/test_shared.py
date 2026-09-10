@@ -1,7 +1,9 @@
 """Tests for panther_ivy._shared pure verdict logic and role helpers."""
 import pytest
 
-from ._shared import (
+# `tests` is a package (it has __init__.py), so `._shared` resolved to
+# tests/_shared.py, which does not exist -- this whole file was uncollectable.
+from .._shared import (
     VERDICT_IUT_CRASH,
     VERDICT_NO_VIOLATION_FOUND,
     VERDICT_NON_COMPLIANT,
@@ -177,3 +179,54 @@ class TestClassifyEndpointType:
     def test_actual_mim_test(self):
         """Real MIM tests use quic_mim_test_* naming convention."""
         assert classify_endpoint_type("quic_mim_test_forward", "server") == "mim"
+
+
+class TestCrashNeverCertifiesCompliance:
+    """A tester that died must never be graded as compliant.
+
+    Measured 2026-09-09 on native arm64: bgp_speaker_test_join segfaulted inside
+    Z3 (smt::mam_impl::insert, via Z3_solver_push) after 4 generation cycles.
+    Because it had emitted protocol activity first, determine_verdict returned
+    NO_VIOLATION_FOUND and PANTHER reported "All tests passed successfully",
+    success_rate 100.0 -- a false PASS from a crashed run. Two defects combined:
+    the crash check sat behind `if verdict == VERDICT_UNKNOWN`, and the message
+    `timeout` actually emits ("dumped core") was not in CRASH_INDICATORS_TESTER.
+    """
+
+    # The exact string produced by `timeout 120 ./build/<test>` on a SIGSEGV.
+    TIMEOUT_CORE = "timeout: the monitored command dumped core"
+
+    def test_timeout_wording_is_recognised_as_a_crash(self):
+        """`timeout(1)` says "dumped core", not the shell's "core dumped"."""
+        result = determine_verdict("", self.TIMEOUT_CORE)
+        assert result["verdict"] == VERDICT_TESTER_CRASH
+
+    def test_crash_overrides_protocol_activity(self):
+        """The false PASS: activity before the crash must not mask it."""
+        stdout = "> bgp_open\n< bgp_keepalive\n"
+        result = determine_verdict(stdout, self.TIMEOUT_CORE)
+        assert result["verdict"] == VERDICT_TESTER_CRASH
+
+    def test_crash_overrides_test_completed(self):
+        result = determine_verdict("test_completed\n", "Segmentation fault")
+        assert result["verdict"] == VERDICT_TESTER_CRASH
+
+    def test_assumption_failure_still_outranks_a_crash(self):
+        """A violation the tester positively observed remains authoritative."""
+        stdout = "assumption_failed(rfc4271_6_3)\n> bgp_open\n"
+        result = determine_verdict(stdout, self.TIMEOUT_CORE)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+
+    def test_connection_reset_with_activity_is_not_an_iut_crash(self):
+        """Normal BGP teardown [rfc4271:6.7] must stay NO_VIOLATION_FOUND.
+
+        IUT indicators are deliberately ranked below the pass heuristics; a
+        session that closes cleanly logs "connection reset" all the time.
+        """
+        stdout = "> bgp_open\n< bgp_keepalive\n"
+        result = determine_verdict(stdout, "connection reset by peer")
+        assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
+
+    def test_crash_detail_names_the_matched_indicator(self):
+        result = determine_verdict("", self.TIMEOUT_CORE)
+        assert any("dumped core" in d for d in result["details"])

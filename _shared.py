@@ -24,6 +24,13 @@ CRASH_INDICATORS_TESTER = [
     "sigsegv",
     "sigabrt",
     "core dumped",
+    # `timeout(1)` reports a core-generating signal as
+    #   "timeout: the monitored command dumped core"
+    # -- the words are the other way round from the shell's
+    # "Segmentation fault (core dumped)", so "core dumped" alone never matched
+    # it. Every Ivy test runs under `timeout`, so this was the wording that
+    # actually occurred in practice and it went undetected.
+    "dumped core",
     "aborted",
     "std::bad_alloc",
 ]
@@ -41,11 +48,16 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
 
     Verdict precedence:
     1. assumption_failed(...) in stdout -> NON_COMPLIANT
-    2. test_completed in stdout (no assumption_failed) -> NO_VIOLATION_FOUND
-    3. Protocol activity (</>  lines, no assumption_failed) -> NO_VIOLATION_FOUND
-    4. Tester crash (segfault/SIGSEGV, no markers) -> TESTER_CRASH
-    5. IUT crash (connection reset/timeout, no markers) -> IUT_CRASH
+    2. Tester crash (segfault/SIGSEGV/dumped core) -> TESTER_CRASH
+    3. test_completed in stdout -> NO_VIOLATION_FOUND
+    4. Protocol activity (</>  lines) -> NO_VIOLATION_FOUND
+    5. IUT crash (connection reset/timeout, nothing else matched) -> IUT_CRASH
     6. No output -> UNKNOWN
+
+    Rule 2 sits above rules 3 and 4 deliberately. A tester that died cannot
+    certify compliance, because the crash may have prevented it from ever
+    reaching the violation. It stays below rule 1 because an assumption failure
+    is a violation the tester positively observed before dying.
 
     Args:
         stdout: Standard output from the test binary.
@@ -69,39 +81,49 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
             "assumption_failures": [],
         }
 
-    # --- Check stdout for Ivy-specific markers ---
+    combined = ((stdout or "") + "\n" + (stderr or "")).lower()
+
     if has_stdout:
         for match in ASSUMPTION_FAILED_PATTERN.finditer(stdout):
             assumption_failures.append(match.group(0))
 
-        has_test_completed = TEST_COMPLETED_PATTERN.search(stdout) is not None
-
-        if assumption_failures:
-            verdict = VERDICT_NON_COMPLIANT
-            details.append(f"Found {len(assumption_failures)} assumption failure(s)")
-        elif has_test_completed:
+    if assumption_failures:
+        # A violation the tester actually observed is authoritative, even if the
+        # process later died: the evidence was already produced.
+        verdict = VERDICT_NON_COMPLIANT
+        details.append(f"Found {len(assumption_failures)} assumption failure(s)")
+    else:
+        # A crashed tester can NEVER certify compliance. This check used to sit
+        # behind `if verdict == VERDICT_UNKNOWN`, i.e. AFTER the two
+        # NO_VIOLATION_FOUND heuristics below, so any protocol activity emitted
+        # before the crash masked it completely. Measured 2026-09-09:
+        # bgp_speaker_test_join segfaulted in Z3 after 4 generation cycles and
+        # was reported as NO_VIOLATION_FOUND / "All tests passed successfully",
+        # success_rate 100% -- a false PASS from a run whose tester died.
+        tester_crash = next(
+            (i for i in CRASH_INDICATORS_TESTER if i in combined), None
+        )
+        if tester_crash is not None:
+            verdict = VERDICT_TESTER_CRASH
+            details.append(f"Crash indicator: {tester_crash}")
+        elif has_stdout and TEST_COMPLETED_PATTERN.search(stdout):
             verdict = VERDICT_NO_VIOLATION_FOUND
             details.append("test_completed marker found, no assumption failures")
-        elif PROTOCOL_ACTIVITY_PATTERN.search(stdout):
+        elif has_stdout and PROTOCOL_ACTIVITY_PATTERN.search(stdout):
             verdict = VERDICT_NO_VIOLATION_FOUND
             details.append("Protocol activity detected without assumption failures")
-
-    # --- Check for crash indicators (only if no verdict markers found) ---
-    if verdict == VERDICT_UNKNOWN:
-        combined = ((stdout or "") + "\n" + (stderr or "")).lower()
-
-        for indicator in CRASH_INDICATORS_TESTER:
-            if indicator in combined:
-                verdict = VERDICT_TESTER_CRASH
-                details.append(f"Crash indicator: {indicator}")
-                break
-
-        if verdict == VERDICT_UNKNOWN:
-            for indicator in CRASH_INDICATORS_IUT:
-                if indicator in combined:
-                    verdict = VERDICT_IUT_CRASH
-                    details.append(f"IUT crash indicator: {indicator}")
-                    break
+        else:
+            # IUT indicators stay LAST on purpose. "connection reset" and
+            # "broken pipe" occur during ordinary BGP session teardown
+            # [rfc4271:6.7], so promoting them would manufacture IUT_CRASH
+            # verdicts on healthy runs. Only reach for them when nothing else
+            # explains the output.
+            iut_crash = next(
+                (i for i in CRASH_INDICATORS_IUT if i in combined), None
+            )
+            if iut_crash is not None:
+                verdict = VERDICT_IUT_CRASH
+                details.append(f"IUT crash indicator: {iut_crash}")
 
     return {
         "verdict": verdict,
