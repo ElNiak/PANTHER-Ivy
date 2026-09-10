@@ -58,6 +58,32 @@ object bgp_header_message = {
     }
 }
 
+# [rfc4271:4.1:marker] "This 16-octet field is included for compatibility; it
+# MUST be set to all ones."
+#
+# A 128-bit literal cannot be written directly in Ivy: ivy_to_cpp emits numeric
+# literals verbatim and C++ has no 128-bit integer literal syntax. marker_id is a
+# LongBV abstraction whose underlying C++ value is a LongClass wrapping an
+# int128_t, so the all-ones value is composed natively instead. In two's
+# complement -1 is sixteen octets of 0xff, which is exactly what the 16-byte
+# serializer writes.
+individual marker_all_ones : marker_id
+
+action compute_marker_all_ones returns (res:marker_id)
+
+object marker_all_ones_impl = {
+    implement compute_marker_all_ones returns (res:marker_id) {
+        <<<
+        res = LongClass((__int128)-1);
+        >>>
+    }
+    trusted isolate iso = this
+}
+
+after init {
+    marker_all_ones := compute_marker_all_ones;
+}
+
 action bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message) = {}
 
 around bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message) {

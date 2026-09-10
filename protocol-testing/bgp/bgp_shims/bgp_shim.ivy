@@ -123,7 +123,7 @@ after init {
 # (one event = one message on the wire, no separate header event needed).
 action send_wrapped_message(src:bgp_id, dst:bgp_id) = {
     var hdr : bgp_header_message;
-    hdr.marker := 0xffffffffffffffff;
+    hdr.marker := marker_all_ones;
     hdr.bgp_type := header_type;
     hdr.length := header_length;
     hdr.payload := header_payload;

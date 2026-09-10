@@ -118,8 +118,8 @@ before bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_mes
         require header_length > 0; # [rfc4271:4.1:length]
         require header_payload.end > 0;
         # 0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
-        # require bgp_message.marker = 0xffffffffffffffff;
-        bgp_message.marker := 0xffffffffffffffff; # [rfc4271:4.1:marker]
+        # require bgp_message.marker = marker_all_ones;
+        bgp_message.marker := marker_all_ones; # [rfc4271:4.1:marker]
         require bgp_message.bgp_type = header_type;
         require bgp_message.length = header_length;
         require bgp_message.payload = header_payload;
