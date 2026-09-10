@@ -239,14 +239,22 @@ RUN --mount=type=cache,target=/var/cache/apt,id=toolchain-$TARGETPLATFORM,sharin
 # BUILD_MODE passed as env var (not as layer ENV) to avoid invalidating COPY layers.
 # Pick the pip Z3 version per architecture. Measured 2026-09-09 on linux/arm64:
 #
-#   4.13.4.0  no arm64 wheel at all -> pip source-builds and dies with
+#   4.13.4.0  DOES ship an aarch64 wheel, but it is manylinux_2_34 (glibc >=
+#             2.34) and this base is Ubuntu 20.04 / glibc 2.31 -- so pip finds
+#             no COMPATIBLE wheel, falls back to the sdist, and the source
+#             build dies with
 #             "c++: error: unrecognized command line option '-std=c++20'"
-#   4.13.0.0  has an arm64 wheel, but it is manylinux_2_34 while this base is
-#             Ubuntu 20.04 / glibc 2.31 -> "version `GLIBC_2.34' not found"
-#   4.12.2.0  newest arm64 wheel that loads on glibc 2.31 AND ships include/,
+#   4.13.0.0  same manylinux_2_34 aarch64 wheel; fails one step later, at load
+#             time -> "version `GLIBC_2.34' not found"
+#   4.12.2.0  newest aarch64 wheel that LOADS on glibc 2.31 AND ships include/,
 #             which the Z3_SOURCE=pip branch below needs for C++ compilation
 #
-# amd64 keeps 4.13.4.0 exactly as before. This only unblocks arm64, where the
+# Do NOT "fix" this by finding a newer version that has an aarch64 wheel -- both
+# rejected versions have one. The wheel must also be manylinux_2_31 or older.
+#
+# amd64 keeps 4.13.4.0 exactly as before, and is unaffected by the glibc floor:
+# its wheel is manylinux_2_17_x86_64.manylinux2014_x86_64 (glibc >= 2.17), which
+# 2.31 satisfies. This only unblocks arm64, where the
 # Z3_SOURCE=local fallback (4.7.1) segfaults in smt::mam_impl::insert during
 # Z3_solver_push -- killing every Ivy tester run before its first generation.
 RUN if [ "$TARGETARCH" = "arm64" ]; then \
