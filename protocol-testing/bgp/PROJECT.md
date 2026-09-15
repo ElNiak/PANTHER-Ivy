@@ -1,13 +1,13 @@
 ---
 protocol: bgp
 version: unknown
-mode: scaffold
-phase: t3-decision-process
-journal_pointer: .panther-ivy/workflow-journal.yaml#null
+mode: idle
+phase: '0'
+journal_pointer: .panther-ivy/workflow-journal.yaml#1ed94dc99abc
 last_verify:
-  status: NOT_RUN
-  timestamp: null
-  isolate: null
+  status: INCOMPLETE
+  timestamp: '2026-09-11T10:50:15.762378+00:00'
+  isolate: '*'
 rfc_sections_covered: []
 open_counterexamples: []
 last_iut_run: null
