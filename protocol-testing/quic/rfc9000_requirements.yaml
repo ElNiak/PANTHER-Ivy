@@ -753,3 +753,87 @@ requirements:
     level: MUST
     layer: frame
     testable: true
+  'rfc9000:2.1':
+    text: 'A QUIC endpoint MUST NOT reuse a stream ID within a connection.'
+    section: '2.1'
+    level: MUST NOT
+    layer: stream
+    testable: true
+  'rfc9000:2.2':
+    text: 'Endpoints MUST be able to deliver stream data to an application as an ordered byte stream.'
+    section: '2.2'
+    level: MUST
+    layer: stream
+    testable: true
+  'rfc9000:2.2.2':
+    text: 'However, implementations MAY choose to offer the ability to deliver data out of order to a receiving application.'
+    section: '2.2'
+    level: MAY
+    layer: stream
+    testable: true
+  'rfc9000:2.2.3':
+    text: 'The data at a given offset MUST NOT change if it is sent multiple times; an endpoint MAY treat receipt of different data at the same offset within a stream as a connection error of type PROTOCOL_VIOLATION.'
+    section: '2.2'
+    level: MUST NOT
+    layer: stream
+    testable: true
+  'rfc9000:2.2.4':
+    text: 'An endpoint MUST NOT send data on any stream without ensuring that it is within the flow control limits set by its peer.'
+    section: '2.2'
+    level: MUST NOT
+    layer: 'flow-control'
+    testable: true
+  'rfc9000:3.1':
+    text: 'An endpoint MAY send a RESET_STREAM as the first frame that mentions a stream; this causes the sending part of that stream to open and then immediately transition to the "Reset Sent" state.'
+    section: '3.1'
+    level: MAY
+    layer: stream
+    testable: true
+  'rfc9000:3.2':
+    text: 'Before a stream is created, all streams of the same type with lower- numbered stream IDs MUST be created.'
+    section: '3.2'
+    level: MUST
+    layer: stream
+    testable: true
+  'rfc9000:3.2.2':
+    text: 'An implementation MAY interrupt delivery of stream data, discard any data that was not consumed, and signal the receipt of the RESET_STREAM.'
+    section: '3.2'
+    level: MAY
+    layer: stream
+    testable: true
+  'rfc9000:4.5':
+    text: 'The receiver MUST use the final size of the stream to account for all bytes sent on the stream in its connection-level flow controller.'
+    section: '4.5'
+    level: MUST
+    layer: 'flow-control'
+    testable: true
+  'rfc9000:4.5.2':
+    text: 'An endpoint MUST NOT send data on a stream at or beyond the final size.'
+    section: '4.5'
+    level: MUST NOT
+    layer: 'flow-control'
+    testable: true
+  'rfc9000:4.5.3':
+    text: 'If a RESET_STREAM or STREAM frame is received indicating a change in the final size for the stream, an endpoint SHOULD respond with an error of type FINAL_SIZE_ERROR; see Section 11 for details on error handling.'
+    section: '4.5'
+    level: SHOULD
+    layer: 'flow-control'
+    testable: true
+  'rfc9000:4.5.4':
+    text: 'A receiver SHOULD treat receipt of data at or beyond the final size as an error of type FINAL_SIZE_ERROR, even after a stream is closed.'
+    section: '4.5'
+    level: SHOULD
+    layer: 'flow-control'
+    testable: true
+  'rfc9000:19.8':
+    text: 'An endpoint MUST terminate the connection with error STREAM_STATE_ERROR if it receives a STREAM frame for a locally initiated stream that has not yet been created, or for a send-only stream.'
+    section: '19.8'
+    level: MUST
+    layer: frame
+    testable: true
+  'rfc9000:19.8.2':
+    text: 'Receipt of a frame that exceeds this limit MUST be treated as a connection error of type FRAME_ENCODING_ERROR or FLOW_CONTROL_ERROR.'
+    section: '19.8'
+    level: MUST
+    layer: frame
+    testable: true
