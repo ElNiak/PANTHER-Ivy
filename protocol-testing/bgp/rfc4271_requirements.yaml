@@ -230,9 +230,29 @@ requirements:
       hold-timer path. Backed by a checkable predicate, not a structural
       witness: `invariant is_errored(C) -> queued_error(C) ~= not_a_mess` in
       bgp_notification_message.ivy fails inductively on any error path that
-      arms NOTIFICATION without queueing a code. NOT YET DISCHARGED by
-      ivy_verify -- BGP isolate `this` walls at 600s, and the invariant has
-      only been typechecked. That typecheck claim is now backed by evidence
+      arms NOTIFICATION without queueing a code. DISCHARGED by ivy_verify on
+      2026-09-23 through a verification-only harness,
+      bgp_tests/verification/bgp_verify_error_queue.ivy (isolate `this` on the
+      speaker tests never finishes at 600 or 900 s, so the harness exports
+      only the four writers of is_errored -- hold_timer_expired and the three
+      bgp_error_subcode.type_*.handle actions -- and includes the stack files
+      directly, without bgp_shim, whose implemented net.recv_tcp would add an
+      entry point). Result: PASS, 10 of 10 checks evaluated and discharged
+      (invariant_init 2, invariant_preservation 8), 2.05 s; journal
+      verify_result 7683fef20b5b, G4 gate SOUND 2-of-3 (e60c9bf83da2). The
+      per-check lines were truncated from the tool output, so this invariant's
+      checks are placed by elimination: the BGP tree declares exactly two
+      invariants (this one and bgp_utils/bgp_time.ivy:16), the harness exports
+      exactly four actions, and 2 x (1 init + 4 preservation) = 10. Frame
+      check: is_errored and queued_error are written only by init and those
+      four actions anywhere in the model, so preservation over them carries
+      to the full model. Harness assumptions: five stubs standing in for
+      declarations in excluded files (isup, show_connected_open,
+      bgpid_to_endpoint, speaker_b_as, speaker_impl_as), none on the path of
+      the four exported actions; bgp_time.ivy:16 was checked only over the
+      same four actions, not over the full model. The count needed the
+      ivy-lsp parse_check_results fix that counts invariant sections; before
+      it the same run reported VACUOUS. Earlier compile-tier evidence
       (2026-09-09, local ivyc gate on bgp_speaker_test_error, the only test that
       exports hold_timer_expired): the Ivy frontend is clean and codegen
       completes, emitting `queued_error[src] = bgp_error_code__hold_timer_expire`
@@ -240,9 +260,9 @@ requirements:
       compiles to BOTH an ivy_assert and an ivy_assume; the assume is the
       generate-side form that constrains what the tester emits, the assert is the
       environment-side check). This also clears the queued_suberror upcast, most
-      likely to trip the backend's hash_thunk conversion. Compile tier ONLY -- an
-      emitted .cpp says the predicate is well-sorted and reachable in codegen, it
-      says NOTHING about the invariant holding inductively. NO IUT-side test
+      likely to trip the backend's hash_thunk conversion. That compile tier says
+      the predicate is well-sorted and reachable in codegen; inductiveness rests
+      on the harness run above. NO IUT-side test
       provokes hold-timer expiry: every acceptable_error(hold_timer_expire) site
       is noise tolerance, not an assertion, so wire-level §6.5 conformance
       remains unmeasured.
