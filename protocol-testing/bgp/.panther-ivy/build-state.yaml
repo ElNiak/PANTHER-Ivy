@@ -13,20 +13,38 @@ decisions:
   Track 3 deferral.'
 - 'Group D clauses: all 5 MUST clauses in scope'
 - 'Group D YAML granularity: split rfc4271:6.8 into 6.8.1..6.8.5 sub-requirements'
-- 'Group D state shape: generalize conn_state(C:bgp_id) to conn_state(C:bgp_id, D:bgp_id);
-  no new bgp_connection.ivy layer'
+- 'SUPERSEDED 2026-10-05: ''generalize conn_state(C) to conn_state(C,D)'' -- conn_state
+  is now 3-ary, conn_state(C,D,I:conn_inst). A pair key alone cannot name two parallel
+  connections. conn_inst is a two-value enum {existing, incoming} in bgp_utils/bgp_type.ivy;
+  a wider index would reintroduce the 4B-iteration init loop.'
 - 'Group D hardening: test spec asserts NOTIFICATION Cease frame on IUT pcap, not
-  just Ivy collision_resolved event'
-- 'Group D Scenario 1 (OpenConfirm collision, MUSTs #1/#2/#3/#5): A has OpenConfirm
-  with B AND with C; A receives new OPEN from B; A scans OpenConfirm (N=2), matches
-  B by bgp_id, sends Cease on B leg only, preserves C session.'
-- 'Group D Scenario 2 (Established collision, MUSTs #4/#5): A in Established with
-  B (KEEPALIVE exchanged); A receives new OPEN from B on a second TCP connection;
-  A MUST close the newly-created connection regardless of bgp_id comparison; NOTIFICATION
-  Cease emitted on the new leg; original Established session preserved.'
-- 'Group D dependency order: YAML split -> FSM generalize -> FSM OpenConfirm scan
-  branch -> FSM Established branch -> shim 3-identity edit -> scenario-builder 3-speaker
-  -> test spec with two scenarios -> experiment config 3-endpoint'
+  just Ivy collision_resolved event -- WIRE HALF STILL DEFERRED, no BGP run has printed
+  INSTALLING LISTENER since 2026-04-14.'
+- Group D Scenario 1 (OpenConfirm collision, MUSTs 6.8.1/2/3/5) IMPLEMENTED and witnessed
+  in-model.
+- 'SUPERSEDED 2026-10-05: Group D Scenario 2 (Established collision, 6.8.4) is DROPPED.
+  The before-guard at bgp_fsm.ivy:75-80 admits an OPEN only when a connection is open_sent
+  or open_confirm, so the Established branch cannot fire; revision 2 widened it and
+  the resulting assertion was unsatisfiable, because the Cease that evidences 6.8.5
+  is the same event that idles the connection 6.8.4 says to preserve. Recorded as
+  unreachable; needs instance-aware NOTIFICATION teardown.'
+- '2026-10-05 Step 3: the WHOLE OpenConfirm collision resolution is gated on arriving_inst
+  = conn_inst.incoming, not merely the incoming-cell write. A collision is two parallel
+  connections [rfc4271:6.8]; with arriving_inst = existing the model holds one, and
+  collision_resolved''s require would read the connect seed on the local-wins arm
+  and abort at runtime.'
+- '2026-10-05 Step 3: collision_resolved(a, b, inst, local_lost) -- (a,b) is the orientation
+  collision_detect validated, (local_id, new_remote), so the require reads the cell
+  actually inspected. The pre-widening (loser, peer) signature read the OPPOSITE cell
+  on the loser=new_remote arm.'
+- '2026-10-05 Step 4: collision_cease_armed is a READ-BACK of is_errored & queued_error
+  = cease_error, never a second unconditional set, so deleting the arming falsifies
+  it.'
+- '2026-10-05 Step 5: endpoint_to_socket gets a C-leg branch INSERTED AHEAD of both
+  original branches, which keep their keys byte-for-byte. is_ivy_tester is true for
+  B and C, so ~ivy is the IMPL path and it holds B''s key.'
+- '2026-10-05 Step 7: rfc4271:6.8.3 is NOT bracketed. No OpenConfirm scan exists,
+  so a tag would credit coverage for an unimplemented MUST.'
 layers:
   bgp_deser_update:
     file: bgp_utils/bgp_deser_update.ivy
@@ -36,22 +54,31 @@ layers:
     status: exists
   bgp_fsm:
     file: bgp_stack/bgp_fsm.ivy
-    note: generalize conn_state to (src,dst); add collision_detect/collision_resolved/close-Cease;
-      scan ALL OpenConfirm; add Established-collision branch that closes new regardless
-      of bgp_id
-    status: needs_extension_group_d
+    note: conn_state 3-ary; collision_detect unchanged; collision_resolved(a,b,inst,local_lost)
+      fixes the direction bug, promotes the surviving incoming leg into existing on
+      a local loss, idles the transient leg on a local win, and arms is_errored/queued_error=cease_error/queued_suberror
+      together; latches collision_fired, collision_cease_armed (read-back), second_open_seen;
+      6.8.3 left unbracketed and marked not implemented
+    status: complete
   bgp_header_message:
     file: bgp_stack/bgp_header_message.ivy
-    status: exists
+    note: both-sides-idle recv guard takes conn_inst.existing
+    status: complete
   bgp_keepalive_message:
     file: bgp_stack/bgp_keepalive_message.ivy
     status: exists
   bgp_notification_message:
     file: bgp_stack/bgp_notification_message.ivy
+    note: is_errored/queued_error are per SPEAKER, not per connection -- known limit
+      of the 6.8.5 arming
     status: exists
   bgp_open_message:
     file: bgp_stack/bgp_open_message.ivy
-    status: exists
+    note: open_conn_recv(S,D,I) per-connection OPEN receipt added for [rfc4271:6.8];
+      open_message_recv(I) deliberately NOT re-keyed (28 of 32 sites ask a per-speaker
+      question); arriving_inst derived in the before-phase from open_conn_recv, not
+      conn_state
+    status: complete
   bgp_path_attribute:
     file: bgp_stack/bgp_path_attribute.ivy
     status: exists
@@ -63,8 +90,10 @@ layers:
     status: exists
   bgp_scenario_builder:
     file: bgp_stack/bgp_scenario_builder.ivy
-    note: 'add 3-speaker topology constructor: FRR=A, tester=B+C'
-    status: needs_edit_group_d
+    note: 'CORRECTED: no 3-speaker constructor was needed -- the three-speaker topology
+      already lives in bgp_entities/ivy_bgp_speaker.ivy:9-27. Only the conn_state
+      site at :25 took conn_inst.existing.'
+    status: exists
   bgp_ser_notification:
     file: bgp_utils/bgp_ser_notification.ivy
     status: exists
@@ -72,28 +101,65 @@ layers:
     file: bgp_utils/bgp_ser_update.ivy
     status: exists
   bgp_shim:
-    file: bgp_shim/bgp_shim.ivy
-    note: extend to resolve 3 distinct bgp_id identities on Ivy tester side
-    status: needs_edit_group_d
+    file: bgp_shims/bgp_shim.ivy
+    note: 'CORRECTED PATH: the directory is bgp_shims/, not bgp_shim/. No 3-identity
+      edit was made here; the tester-leg socket fix landed in ivy_bgp_speaker_behavior.endpoint_to_socket
+      instead.'
+    status: exists
   bgp_speaker_test_collision:
     file: bgp_tests/speaker_tests/bgp_speaker_test_collision.ivy
-    note: 'NEW: two scenarios: (1) OpenConfirm x OpenConfirm N=2 scan + match-by-bgp-id;
-      (2) Established collision closes NEW regardless of bgp_id. Both assert wire-observable
-      NOTIFICATION Cease on the closed leg.'
-    status: planned
+    note: 'CORRECTED: the file already existed; it was de-vacuated, not created. ONE
+      scenario, not two -- Scenario 2 (6.8.4) dropped as unreachable. _finalize gained
+      `require second_open_seen -> (collision_fired & collision_cease_armed)`, an
+      implication because the scenarios run non-deterministically.'
+    status: complete
   bgp_speaker_test_update:
     file: bgp_tests/speaker_tests/bgp_speaker_test_update.ivy
     status: exists
   bgp_type:
     file: bgp_utils/bgp_type.ivy
-    status: exists
+    note: conn_inst two-value enum {existing, incoming} added beside peer_type for
+      [rfc4271:6.8]
+    status: complete
   bgp_update_message:
     file: bgp_stack/bgp_update_message.ivy
     status: exists
+  ivy_bgp_speaker_behavior:
+    file: bgp_entities/ivy_bgp_speaker_behavior.ivy
+    note: endpoint_to_socket gained a C-leg branch ahead of the two original branches;
+      bgpid_to_other_endpoint deliberately LEFT ALONE -- its accept-clobber is recorded
+      out of scope
+    status: complete
 methodology: nct
 open_items:
-- Group D 3-speaker; re-entering G1 cycle 4 with Scenario 2 added
+- 'CORRECTED: the owed gate is G4, NOT ''G1 cycle 4''. G1 is an exploration gate and
+  this is model extension. G2 is owed on bgp_stack/bgp_fsm.ivy and bgp_entities/ivy_bgp_speaker_behavior.ivy;
+  G3 is owed on bgp_tests/speaker_tests/bgp_speaker_test_collision.ivy. All three
+  are hook-recorded as dispatched and await the orchestrator''s turn-boundary fan-out.'
 - Submodule pointer in PANTHER parent not yet updated
+- 'DEFERRED, needs a running binary: the mutation check of each new assertion. The
+  de-vacuation is unproven by execution; what Steps 3-7 deliver is a reachable branch
+  plus a latch that fails under mutation, verified by compile and by the Scenario
+  1 read-through.'
+- 'DEFERRED: bgp_notification_message.ivy:127''s invariant obligation at the new fourth
+  arming site. collision_resolved lives in bgp_fsm.ivy and the only terminating harness
+  excludes bgp_fsm by design. A second control file including bgp_fsm is the honest
+  route.'
+- 'DEFERRED: Step 5''s socket routing is wire-side only; ivy_compile is the only gate
+  available.'
+- 'DEFERRED: the 6.8.5 wire Cease and 6.8.2''s second arm.'
+- 'OPEN DEFECT found this session: the Step 1b open_conn_recv resets in hold_timer_expired
+  (bgp_fsm.ivy:225) and manual_stop (:241) are in the WRONG ORIENTATION. open_conn_recv(S,D,I)
+  is keyed sender-first, so resetting open_conn_recv(src,D,I) clears the OPENs src
+  SENT while conn_state(src,D,I) idles the connections src OWNS. Not reachable from
+  bgp_speaker_test_collision.ivy, which exports neither action.'
+- 'OPEN FINDING: after a promotion or a local win, conn_state(impl,B,existing) is
+  open_confirm, which bgp_speaker_test_collision.ivy:103-104 does not admit (established
+  | idle). It now needs a KEEPALIVE(B->impl), matching the C leg''s pre-existing demand
+  at :105-106. NOT widened -- out of the dispatch''s scope.'
+- 'OPEN FINDING: bgp_open_message.ivy:108-111 asserts bgp_fsm''s after-mixin runs
+  between the guard and the setter, which contradicts the include order at bgp_shims/bgp_shim.ivy:38,41.
+  Undecidable from source; collision_resolved was written order-independently.'
 protocol: bgp
 started: '2026-04-14T15:28:00Z'
 tracks:
@@ -108,19 +174,15 @@ tracks:
   track5_update_generation:
     status: complete
   track6_group_d_collision:
-    dependency_order:
-    - 1. YAML split
-    - 2. FSM generalize conn_state
-    - 3. FSM OpenConfirm-scan branch
-    - 4. FSM Established-collision branch
-    - 5. entity-behavior audit
-    - 6. shim 3-identity edit
-    - 7. scenario-builder 3-speaker
-    - 8. test spec with two scenarios
-    - 9. experiment config 3-endpoint
-    description: "RFC 4271 \xA76.8 BGP Connection Collision Detection: 3-speaker topology,\
-      \ all 5 MUSTs, split YAML 6.8.1..6.8.5, two test scenarios (OpenConfirm-collision\
-      \ + Established-collision), wire-observable Cease, N=2 OpenConfirm iteration"
+    compile_gate:
+      detail: ten speaker tests plus bgp_tests/verification/bgp_verify_error_queue.ivy
+      round_after_step_4: 11/11 PASS
+      round_after_step_6: 11/11 PASS
+      targets: 11
+    description: 'RFC 4271 6.8 BGP Connection Collision Detection. The OpenConfirm
+      collision branch is now REACHABLE and _finalize carries a witness that fails
+      if the branch did not run or the Cease arming is removed. Model and de-vacuation
+      only: this does NOT produce a passing end-to-end run and does not claim one.'
     gate_history:
     - cycle: 1
       gate: G1
@@ -135,25 +197,27 @@ tracks:
       reason: '3-speaker resolves MUST #3; MUST #4 Established-collision had no explicit
         scenario witness'
       verdict: UNSOUND
-    planned_artifacts:
-    - rfc4271_requirements.yaml (split 6.8 into 6.8.1..6.8.5, all testable:true)
-    - 'bgp_stack/bgp_fsm.ivy (extend: conn_state generalize + OpenConfirm-scan branch
-      + Established-collision branch)'
-    - bgp_entities/ivy_bgp_speaker_behavior.ivy (audit + adjust for multi-peer state)
-    - 'bgp_shim/bgp_shim.ivy (edit: 3 tester bgp_id identities)'
-    - 'bgp_stack/bgp_scenario_builder.ivy (edit: 3-speaker constructor)'
-    - 'bgp_tests/speaker_tests/bgp_speaker_test_collision.ivy (new: two scenarios;
-      OpenConfirm-collision with N=2 scan; Established-collision closes new)'
-    - 'experiment-config/protocols/bgp/experiment_config_bgp_collision.yaml (new:
-      3 endpoints)'
-    scenario_to_must_mapping:
-      scenario_1_openconfirm:
-      - 6.8.1 close-one
-      - 6.8.2 higher-ID-wins
-      - 6.8.3 scan-all-OpenConfirm (N=2 witness)
-      - 6.8.5 Cease
-      scenario_2_established:
-      - 6.8.4 Established-collision-closes-new
-      - 6.8.5 Cease (on new leg)
-    status: blueprint-done-revise-3
+    - cycle: 1
+      gate: G0
+      reason: 'plan revision 1: measurement gaps (event 32d7959ee695, hand-counted)'
+      verdict: UNSOUND
+    - cycle: 2
+      gate: G0
+      reason: 'plan revision 2: the fixes collided with each other (event 98c1428384e8,
+        hand-counted)'
+      verdict: UNSOUND
+    requirement_status:
+      rfc4271:6.8.1: witnessed in-model via the collision_fired latch; wire Cease
+        deferred
+      rfc4271:6.8.2: SINGLE-ARM witness only -- the arbitration direction follows
+        container IPs resolved at launch, so only one of the two arms is exercised
+        per deployment
+      rfc4271:6.8.3: NOT IMPLEMENTED -- no OpenConfirm scan exists. collision_detect
+        requires one cell and compares two ids. Tag deliberately left unbracketed
+        so coverage is not credited.
+      rfc4271:6.8.4: UNREACHABLE -- bgp_fsm.ivy:75-80 refuses the Established case.
+        Needs instance-aware NOTIFICATION teardown; named follow-on.
+      rfc4271:6.8.5: arming witnessed in-model via the collision_cease_armed read-back;
+        wire Cease deferred
+    status: model-extension-landed-steps-1-7
 workflow: workflow-build
