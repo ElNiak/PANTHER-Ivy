@@ -171,6 +171,14 @@ open_items:
   G4 on the control SOUND three times (fe7111a790e1, 536c04e1c252, 7c809f2aaf65).
   The G2 record on ivy_bgp_speaker_behavior.ivy was paired by a verdict that did not
   review it.'
+- 'Parent PANTHER gitlink for panther_ivy NOT bumped (user ruling 2026-10-05): it
+  stays at a8538726. The BGP work is at panther_ivy 1b6b2079 (50cb5e73, 7f77355d,
+  df146336, 6b86763b, cad08bd2, 87f544d2, 1b6b2079), but a8538726..1b6b2079 also carries
+  about 15 other tracks'' unbumped commits (Engine Landing 19/20/22/24-27/33/55/63/65,
+  Statusline Repair, multi-lens-review passengers), and the parent worktree moved
+  to feature/iut-provenance mid-session. A dedicated bump should carry them together;
+  stage by cacheinfo from a private index, because the shared index holds peer-staged
+  .scratch/worktree-history files.'
 - 'DEFERRED, needs a running binary: the mutation check of each new assertion. The
   de-vacuation is unproven by execution; what Steps 3-7 deliver is a reachable branch
   plus a latch that fails under mutation, verified by compile and by the Scenario

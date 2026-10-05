@@ -2749,3 +2749,29 @@
   ts: '2026-10-05T14:51:03.127060+00:00'
   type: workflow_ended
   workflow: refine
+- event_id: 3acc212dab87
+  payload:
+    alternatives_rejected:
+    - bump on feature/iut-provenance from a private index, carrying all passengers
+    - switch the shared worktree back to chore/bump-panther-ivy-bgp-suberror-fix and
+      bump there
+    context: Plan bgp-glittery-deer Stage 5 step 3.
+    decided_by: user
+    question: The parent worktree moved to feature/iut-provenance mid-session, and
+      bumping panther_ivy a8538726 -> 1b6b2079 would carry about 15 other tracks'
+      unbumped commits besides this plan's. Bump the parent gitlink?
+    rationale: Committing a gitlink on another session's branch, carrying commits
+      from tracks this session does not own, is not this plan's call to make; a dedicated
+      bump carries every track together.
+    related_commits:
+    - 1b6b2079
+    - 87f544d2
+    - cad08bd2
+    ruling: Skip the bump; record it as owed in build state with the target SHA 1b6b2079
+      and the private-index instruction.
+    summary: 'R9: parent gitlink NOT bumped; owed, recorded in build state'
+  phase: null
+  session_id: 44595649-4a6a-4c6b-8bbc-608421765087
+  ts: '2026-10-05T15:08:53.965596+00:00'
+  type: decision
+  workflow: null
