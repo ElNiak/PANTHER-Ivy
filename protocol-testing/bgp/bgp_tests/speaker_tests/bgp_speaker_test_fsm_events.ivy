@@ -94,12 +94,12 @@ export action _finalize = {
 
 # Three assertions were considered for this block and deliberately left out.
 #
-# `~received_unexpected_notification` is a TAUTOLOGY: the relation is declared at
-# bgp_notification_message.ivy:87 and initialised false at :93, and nothing in
-# the tree ever sets it true. Seven other specs assert it; none of them gains
-# anything. The condition it looks like it checks is really enforced by
-# `require acceptable_error(...)` at :115, which fails at receive rather than at
-# finalize.
+# `~received_unexpected_notification` was a TAUTOLOGY, and the relation was
+# deleted on 2026-10-05: it was declared in bgp_notification_message.ivy and
+# initialised false, and nothing in the tree ever set it true, so the seven
+# specs that asserted it gained nothing. The check it looked like it made is the
+# receive-side `require acceptable_error(...)` at bgp_notification_message.ivy:146,
+# which fails at receive rather than at finalize.
 #
 # ManualStop's §8.1.2 postconditions -- conn_state Idle and ConnectRetryCounter
 # zero -- are model-side: they assert this model's own assignments, not IUT
@@ -108,6 +108,7 @@ export action _finalize = {
 # moves conn_state off Idle; and a conforming peer answers a teardown with a
 # Cease NOTIFICATION [rfc4271:6.8], which this model counts on both sides, so
 # the counter leaves zero. That is the same defect shape as the empty
-# acceptable_error whitelist in bgp_speaker_test_collision.ivy. A real oracle
+# acceptable_error whitelist bgp_speaker_test_collision.ivy had until it
+# whitelisted the collision Cease on 2026-10-05. A real oracle
 # for ManualStop is whether the IUT observed the teardown on the wire, which
 # belongs to pcap analysis, not to _finalize.

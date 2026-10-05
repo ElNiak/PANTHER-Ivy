@@ -61,7 +61,7 @@ function queued_error(C:bgp_id) : bgp_error_code
 # `bgp_error_subcode` is a variant parent with no null member, so an uninitialized
 # read yields the `__queued_suberror_nd` placeholder, whose sort clashes with
 # `queued_suberror(V0)` in the Ite the verifier builds for the NOTIFICATION guard
-# at bgp_notification_message.ivy:103. The sentinel is a header subcode carrying
+# at bgp_notification_message.ivy:135. The sentinel is a header subcode carrying
 # not_a_mess, mirroring the queued_error sentinel below it.
 after init {
     # The upcast must happen in a scalar assignment (the shape that works at the

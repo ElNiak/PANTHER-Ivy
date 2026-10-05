@@ -9,9 +9,11 @@ object bgp_connection_state = {
 }
 
 # Per-connection state, keyed by (local, remote) bgp_id pair [rfc4271:8.2.1]
-# Generalized from conn_state(C:bgp_id) to support RFC 4271 §6.8 collision
-# detection (Scenario 1: OpenConfirm with multiple peers; Scenario 2:
-# Established collision handled ephemerally inside collision_detect action).
+# Generalized from conn_state(C:bgp_id) for RFC 4271 §6.8 collision detection.
+# Only the OpenConfirm collision is modelled (collision_detect /
+# collision_resolved below). The Established collision (§6.8.4) is NOT: nothing
+# closes the new connection or arms its Cease -- see the `prior = established`
+# branch of `after bgp_open_message_event`.
 # Widened to 3-ary for [rfc4271:6.8]: a connection collision is two parallel
 # connections between the SAME (local, remote) pair, so the pair key alone cannot
 # name them. `conn_inst` (bgp_utils/bgp_type.ivy) indexes the two legs:
@@ -44,10 +46,10 @@ relation collision_cease_armed
 # written from this file, and a test-local declaration would be
 # use-before-declaration in the flattened order (bgp_shims/bgp_shim.ivy:41
 # includes bgp_fsm; a test includes bgp_shim) and would break the other nine
-# speaker tests. The precedent is `received_unexpected_notification`, declared in
-# the shared bgp_stack/bgp_notification_message.ivy:87 and read from tests --
-# NOT `relation slept_bgp`, which is declared per-test and never touched by a
-# stack file.
+# speaker tests. The precedent is `received_update_suberror`, declared in the
+# shared bgp_stack/bgp_notification_message.ivy:102, set on its receive path and
+# read from bgp_speaker_test_update_malformed.ivy's `_finalize` -- NOT `relation
+# slept_bgp`, which is declared per-test and never touched by a stack file.
 relation second_open_seen
 
 # [rfc4271:8.2.2] Idle's start events (1, 3) move the FSM to Connect, and the
@@ -109,7 +111,9 @@ after net.accept {
 }
 
 # OPEN valid in OpenSent or OpenConfirm [rfc4271:8.2.2]
-# OpenConfirm needed because FRR sends OPEN before the tester generates Ivy's
+# OpenConfirm is admitted because FRR sends its OPEN before the tester generates
+# Ivy's own, so the receiving side may already be in OpenConfirm when Ivy's OPEN
+# goes out.
 # Dual-purpose event: src/dst semantics flip between send and recv paths
 # (see feedback_ivy_event_semantics), so guards use disjunctive (src,dst)|(dst,src).
 before bgp_open_message_event {
@@ -121,11 +125,14 @@ before bgp_open_message_event {
 
 # OpenSent -> OpenConfirm on receiving OPEN [rfc4271:8.2.2]
 # Augmented with §6.8 Collision Detection [rfc4271:6.8]:
-#   - §6.8.1-3 OpenConfirm collision: delegate to collision_detect /
-#     collision_resolved (declared above).
-#   - §6.8.4 Established collision: original session preserved; the new
-#     TCP leg's Cease assertion lives in bgp_speaker_test_collision.ivy
-#     (the model has no separate slot for the transient leg).
+#   - OpenConfirm collision (§6.8.1, §6.8.2, and the §6.8.5 Cease arming):
+#     delegate to collision_detect / collision_resolved (declared below).
+#     §6.8.3's scan of every OpenConfirm connection is NOT implemented -- see
+#     the note above collision_detect.
+#   - §6.8.4 Established collision: NOT modelled. An OPEN admitted while the
+#     receiver's view of the pair is Established lands on the
+#     `prior = established` no-op branch below, which closes nothing and arms
+#     no Cease; no test asserts a wire Cease for it.
 # Capture the prior state so the OpenConfirm-collision branch only fires
 # on a genuine collision, not a just-promoted-from-OpenSent state.
 after bgp_open_message_event {
@@ -199,7 +206,9 @@ after bgp_open_message_event {
         }
     };
     if prior = bgp_connection_state.established {
-        # [rfc4271:6.8.4] no-op: preserve Established. Test spec asserts wire Cease.
+        # §6.8.4 no-op: preserve Established. §6.8.4 is not modelled: nothing closes the new
+        # connection or arms its Cease, and no test asserts a wire Cease. Deliberately
+        # unbracketed: an unmodelled MUST earns no coverage (user ruling R8, 2026-10-05).
     }
 }
 
@@ -261,7 +270,7 @@ action collision_resolved(a:bgp_id, b:bgp_id, inst:conn_inst, local_lost:bool) =
         # this tree reads `existing`, so promote the survivor into the `existing`
         # slot and return `incoming` to its seed. ONE orientation only -- (a, b).
         # The mirror conn_state(b, a, ...) keeps whatever net.accept left it:
-        # bgp_speaker_test_collision.ivy:103-106 reads
+        # bgp_speaker_test_collision.ivy:106-110 reads
         # conn_state(impl, B, existing), and a blanket both-orientation copy can
         # land `connect` there, which satisfies neither established nor idle and
         # breaks an existing require.
@@ -302,12 +311,12 @@ action collision_resolved(a:bgp_id, b:bgp_id, inst:conn_inst, local_lost:bool) =
     # with the Error Code Cease." [rfc4271:6.8.5]
     #
     # Arm all THREE fields together. bgp_utils/bgp_time.ivy:100-106 records why:
-    # the generate guard at bgp_notification_message.ivy:134-137 requires
+    # the generate guard at bgp_notification_message.ivy:132-135 requires
     # error_code = queued_error(src) AND error_subcode = queued_suberror(src),
-    # while :139-144 forbids the not_a_mess sentinel unconditionally -- so
+    # while :137-142 forbids the not_a_mess sentinel unconditionally -- so
     # is_errored alone leaves those constraints unsatisfiable together and the
     # Cease §6.8.5 mandates can never be emitted. Arming all three also keeps
-    # bgp_notification_message.ivy:127's invariant
+    # bgp_notification_message.ivy:125's invariant
     # (is_errored(C) -> queued_error(C) ~= not_a_mess) true at this, its fourth
     # arming site.
     #
@@ -394,8 +403,10 @@ after bgp_notification_message_event {
 # (hold_timer_expired action defined in bgp_time.ivy, signature: (src:bgp_id))
 # Timer is per-speaker, so expiry drops ALL of src's sessions; the unbound D
 # in the assignment is universally quantified.
-# The unbound `I` is deliberate and is one of only TWO sites that quantify over
-# conn_inst (the other is manual_stop below). A hold timer belongs to the
+# The unbound `I` is deliberate: this is one of only TWO teardown sites that
+# quantify over conn_inst (the other is manual_stop below; the conn_state
+# declaration and the `after init` seeds also range over it, but tear nothing
+# down). A hold timer belongs to the
 # SPEAKER, not to a connection, so its expiry idles both legs of every pair --
 # including a transient `incoming` leg mid-collision. Contrast the NOTIFICATION
 # teardown above, which is a PER-CONNECTION event and therefore touches

@@ -79,7 +79,7 @@ after bgp_keepalive_message_event {
 # _replace.ivy:58), so it inherits every scenario the enum gains. Exclude the
 # deliberately RFC-invalid one: it exists to provoke NOTIFICATION(update_mess_error,
 # malformed_attribute_list) [rfc4271:6.3], which is not in this test's acceptable_error
-# set and would abort the run at bgp_notification_message.ivy:115 on receive.
+# set and would abort the run at bgp_notification_message.ivy:146 on receive.
 # Malformed-UPDATE coverage lives in bgp_speaker_test_update_malformed.ivy.
 before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
     if _generating {
@@ -105,11 +105,11 @@ export action _finalize = {
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]
     # Accept established OR idle: FRR may close the session cleanly (TCP FIN)
     # after receiving UPDATEs, transitioning conn_state → idle on the Ivy side.
-    # The test's primary objective is update_sent + ~received_unexpected_notification.
-    # Matches bgp_speaker_test_accept pattern. [rfc4271:6] [rfc4271:8.2.2]
+    # The test's primary objective is update_sent. An unexpected NOTIFICATION is
+    # not checked here: it aborts the run at receive, via the acceptable_error
+    # whitelist set in `after init`. Matches bgp_speaker_test_accept pattern. [rfc4271:8.2.2]
     require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.established
           | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.idle;
     # C-leg dormant outside §6.8; collision test exercises C [rfc4271:6.8]
     require update_sent; # [rfc4271:4.3]
-    require ~received_unexpected_notification; # [rfc4271:6]
 }

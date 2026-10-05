@@ -84,7 +84,6 @@ action   bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_no
 relation is_errored(C:bgp_id)
 relation notification_error_logged(C:bgp_id) # [rfc4271:6.4]
 relation acceptable_error(E:bgp_error_code)
-relation received_unexpected_notification
 
 # Receive-side subcode oracle [rfc4271:6.3]. `acceptable_error` above constrains only the
 # error CODE; nothing in the model has ever constrained a received error SUBCODE, so even
@@ -106,7 +105,6 @@ after init {
     is_errored(C) := false;
     notification_error_logged(C) := false;
     acceptable_error(E) := false;
-    received_unexpected_notification := false;
     acceptable_update_suberror(S) := false;
     received_update_suberror(S) := false;
 }

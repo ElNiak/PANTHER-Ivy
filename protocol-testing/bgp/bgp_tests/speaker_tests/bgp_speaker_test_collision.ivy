@@ -3,27 +3,33 @@
 # RFC 4271 §6.8 BGP Connection Collision Detection — 3-speaker test spec.
 #
 # Topology: FRR=A=bgp_impl_instance, tester legs B=bgp_ivy_instance_b and
-# C=bgp_ivy_instance_c. Two scenarios exercised non-deterministically:
+# C=bgp_ivy_instance_c.
 #
-# Scenario 1 (OpenConfirm collision, MUSTs 6.8.1/2/3/5):
-#   B and C both connect to A and reach OpenConfirm. A receives a new OPEN
-#   from B. A scans every OpenConfirm session (N=2 witness for §6.8.3) and
-#   uses §6.8.2 higher-ID-wins to pick the loser. Loser's leg goes idle;
-#   winner's session preserved. NOTIFICATION Cease emitted on the loser leg
-#   (asserted via wire pcap).
+# ONE scenario is exercised -- the OpenConfirm collision (§6.8.1, §6.8.2, and
+# the §6.8.5 Cease arming). A pair already in OpenConfirm receives a second
+# OPEN, which the model places on the `incoming` connection instance;
+# bgp_stack/bgp_fsm.ivy's collision_detect applies higher-ID-wins and
+# collision_resolved closes one connection and arms the Cease. Nothing forces
+# the second OPEN -- neither the generator nor the IUT is required to send one
+# -- so a run with no collision must still pass.
 #
-# Scenario 2 (Established collision, MUSTs 6.8.4/5):
-#   B and A reach Established (KEEPALIVE exchanged). A receives a new OPEN
-#   from B. §6.8.4 closes the new connection regardless of bgp_id; the
-#   original Established session is preserved. NOTIFICATION Cease emitted on
-#   the new leg (asserted via wire pcap).
+# NOT exercised:
+#   - §6.8.3 (examine every OpenConfirm connection) is NOT implemented:
+#     collision_detect inspects exactly one cell and nothing scans the set,
+#     even though the C leg makes N=2 OpenConfirm peers possible.
+#   - §6.8.4 (Established collision) is unreachable as a collision: once both
+#     orientations of the pair are Established, bgp_fsm.ivy's OPEN `before`
+#     guard refuses any further OPEN; an OPEN admitted in the one-sided window
+#     (receiver Established, sender still OpenSent/OpenConfirm) lands on bgp_fsm.ivy's
+#     `prior = established` no-op branch, which closes nothing and arms no
+#     Cease.
+#   - The Cease on the WIRE is deferred, not asserted: the model arms it
+#     (collision_cease_armed) but nothing checks the emitted NOTIFICATION.
 
 include order
 include file
 include bgp_shim
 include ivy_bgp_speaker_behavior
-
-relation slept_bgp
 
 after init {
     # Historical single-leg deployment note (kept for git-blame context):
@@ -33,52 +39,46 @@ after init {
     # on any local interface, so §6.8.1-3 OpenConfirm-collision could
     # not be exercised non-trivially.
     #
-    # §6.8.3 follow-up — UNBLOCKED by Path α (2026-05-01):
-    # The auxiliary-network mechanism in panther's docker_compose plugin
-    # now puts the C-leg IP (10.0.0.2) on a second NIC of the ivy_tester
-    # container via the panther_aux_network bridge. To exercise "examine
-    # all OpenConfirm connections" (RFC 4271 §6.8.3) non-trivially, add a
-    # second `connect_accept(endpoint_id.ivy_speaker_c, endpoint_id.impl_speaker, ...)`
-    # call after the line below, targeting the C leg's secondary IP.
+    # Path α (2026-05-01) lifted that: the auxiliary-network mechanism in
+    # panther's docker_compose plugin puts the C-leg IP (10.0.0.2) on a second NIC of the
+    # ivy_tester container via the panther_aux_network bridge, and the second connect_accept
+    # below opens the C leg. That makes N=2 OpenConfirm peers possible -- the precondition
+    # for "examine all OpenConfirm connections" (§6.8.3) -- but the scan is NOT implemented
+    # (see the header), so this test does not exercise §6.8.3, and the tag is deliberately
+    # unbracketed: an unimplemented MUST earns no coverage (user ruling R8, 2026-10-05).
     # Cross-reference: outer-worktree memory `bgp-collision-c-leg-connect-accept.md`.
-    #
-    # §6.8.4 (Established collision via reconnect) was already exercisable
-    # in the single-leg deployment and remains so.
     getsock(bgp_impl_instance.ep.addr) := net.connect_accept(endpoint_id.ivy_speaker, endpoint_id.impl_speaker, bgp_impl_instance.ep.addr);
     pend(bgp_impl_instance.ep.addr) := true;
-    # §6.8.3 unblocked by Path α (auxiliary network puts C's IP on the second NIC):
-    # add a second connect_accept for the C leg so "examine all OpenConfirm
-    # connections" [rfc4271:6.8.3] is exercisable non-trivially with N=2 OpenConfirm
-    # peers. Key getsock/pend by C's address (not the IUT address) to avoid
+    # C leg. Key getsock/pend by C's address (not the IUT address) to avoid
     # overwriting B's bookkeeping — both legs target the same IUT but track
     # their own pending state.
     getsock(bgp_ivy_instance_c.ep.addr) := net.connect_accept(endpoint_id.ivy_speaker_c, endpoint_id.impl_speaker, bgp_impl_instance.ep.addr);
     pend(bgp_ivy_instance_c.ep.addr) := true;
-    slept_bgp := false;
-}
-
-
-before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
-    if _generating {
-
-    }
-}
-
-before bgp_update_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_update_message){
-    if _generating {
-    }
-}
-
-before bgp_keepalive_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_keepalive_message){
-    if _generating {
-
-    }
-}
-
-before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message){
-    if _generating {
-
-    }
+    # Whitelist the collision Cease. [rfc4271:6.8] "Closing the BGP connection
+    # (that results from the collision resolution procedure) is accomplished by
+    # sending the NOTIFICATION message with the Error Code Cease."
+    #
+    # WITHOUT THIS ENTRY A CONFORMING IUT FAILS. acceptable_error is initialised
+    # all-false, and the receive-side `require acceptable_error(...)` at
+    # bgp_stack/bgp_notification_message.ivy:146 runs on EVERY received
+    # NOTIFICATION, outside _finalize -- so the Cease a conforming peer sends to
+    # resolve a collision fails that require at receive, and the process exits
+    # before _finalize runs.
+    #
+    # The tag below is deliberate and adds ZERO coverage: rfc4271:6.8.5 is
+    # already credited by the `second_open_seen -> ...` require in _finalize
+    # (:155). bgp_speaker_test_fsm_events.ivy:40-41 is the in-tree
+    # precedent for tagging a whitelist entry; bgp_speaker_test_update_malformed.ivy:163-168
+    # argues the other way (a whitelist assignment is the assignment-witness
+    # class and should carry no tag). The trade-off was weighed: the tag records
+    # WHY this entry exists, and moves no count.
+    #
+    # Accepted cost: this tolerates ANY received Cease, not only one that
+    # resolves a collision. And in a genuine two-connection wire collision the
+    # received Cease runs bgp_fsm.ivy's `existing`-only NOTIFICATION teardown,
+    # idling the surviving cell, so this entry moves that abort point rather
+    # than removing it; instance-aware teardown is what would remove it.
+    acceptable_error(bgp_error_code.cease_error) := true; # [rfc4271:6.8.5]
 }
 
 export bgp_open_message_event
@@ -89,30 +89,33 @@ export path_attr.origin.handle
 export path_attr.as_path.handle
 export path_attr.next_hop.handle
 
-# §6.8 success conditions for both scenarios:
-# - The IUT (impl/A) is in Established or Idle (not stuck mid-handshake).
-# - At least one tester leg reached OPEN exchange with the impl.
-# - For Scenario 2: if conn_state(impl, B)=established, then it stays
-#   established after a colliding new OPEN (§6.8.4). The model's
-#   `after bgp_open_message_event` no-op branch enforces this by construction.
-# - For Scenario 1: collision_resolved drove the losing leg to idle.
-#   §6.8.5 NOTIFICATION Cease assertion lives in the wire pcap analysis,
-#   not in this Ivy invariant — the model has no separate slot for the
-#   transient TCP leg.
+# §6.8 success conditions (the one OpenConfirm scenario; see the header):
+# - For each tester leg, the IUT's view of the `existing` connection is
+#   Established or Idle -- not stuck mid-handshake. After a collision the
+#   surviving cell is open_confirm until a KEEPALIVE arrives, so a passing run
+#   must carry the survivor through to Established (USER RULED 2026-10-05,
+#   journal 2a1fbd862904; detail at the end of _finalize).
+# - The IUT sent an OPEN.
+# - If a second OPEN reached a pair already in OpenConfirm, the §6.8
+#   resolution ran and armed the Cease (the implication at the end of
+#   _finalize). The Cease on the wire is deferred, not asserted.
+# - §6.8.4 is not checked: an Established collision is unreachable (header).
 export action _finalize = {
+    # [rfc4271:8.2.2:openconfirm] A KEEPALIVE moves OpenConfirm to Established,
+    # so a completed B leg is Established, or Idle after a teardown.
     require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.established
           | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.idle;
+    # [rfc4271:8.2.2:openconfirm] The same obligation for the C leg.
     require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid, conn_inst.existing) = bgp_connection_state.established
           | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid, conn_inst.existing) = bgp_connection_state.idle;
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]
-    require ~received_unexpected_notification; # [rfc4271:6]
-    # De-vacuation witness for §6.8. The four requires above are satisfied by a
+    # De-vacuation witness for §6.8. The three requires above are satisfied by a
     # plain handshake plus any teardown, with ZERO collisions: nothing in them
     # ties the outcome to the collision branch having run.
     #
-    # An IMPLICATION, not an unconditional require: the header at :6 states the
-    # scenarios are exercised non-deterministically, so a run that never produced
-    # a second OPEN must still pass.
+    # An IMPLICATION, not an unconditional require: the header at :12-14 states
+    # that nothing forces the second OPEN, so a run that never produced one must
+    # still pass.
     #
     # `second_open_seen` latches in bgp_stack/bgp_fsm.ivy when an OPEN arrives on
     # the `incoming` instance of a pair already in OpenConfirm -- i.e. exactly
@@ -123,19 +126,19 @@ export action _finalize = {
     # READ-BACK of is_errored & queued_error = cease_error, so deleting the arming
     # lines in collision_resolved falsifies it and this require fails.
     #
-    # WHAT THIS DOES NOT PROVE. The generate guard at
-    # bgp_entities/ivy_bgp_speaker_behavior.ivy:133-134 pins src in {B, C} and
+    # WHAT THIS DOES NOT PROVE. The OPEN generate guard at
+    # bgp_entities/ivy_bgp_speaker_behavior.ivy:156-157 pins src in {B, C} and
     # dst = impl, so a second tester-GENERATED OPEN on the single B-impl socket
     # also derives `incoming` and enters the branch. The latch therefore witnesses
     # that the §6.8 path COMPOSES AND RUNS -- not that a wire collision occurred.
     # The wire Cease and the wire collision are deferred; do not read this latch
     # as wire evidence.
     #
-    # No require is added on the WINNER's state, and :103-106 is deliberately
+    # No require is added on the WINNER's state, and :106-110 is deliberately
     # NOT widened to admit it (USER RULED 2026-10-05, journal 2a1fbd862904).
     #
     # After collision_resolved the surviving cell is open_confirm in BOTH
-    # arbitration arms, which :103-106's `established | idle` does not admit. That
+    # arbitration arms, which :106-110's `established | idle` does not admit. That
     # is intentional: [rfc4271:8.2.2] makes the OpenConfirm -> Established
     # transition MANDATORY on KEEPALIVE rather than conditional, and this test
     # exports bgp_keepalive_message_event, so a conforming run emits one and the
@@ -144,7 +147,7 @@ export action _finalize = {
     # merely not-closed.
     #
     # Consequence, by design: a run that terminates at the moment of resolution
-    # FAILS :103. That is a real test outcome -- the run did not carry the
+    # FAILS :106. That is a real test outcome -- the run did not carry the
     # survivor through to Established -- not a defect in the require. Widening to
     # admit open_confirm was rejected because open_confirm is also the
     # half-finished-handshake state, so the require would stop distinguishing a

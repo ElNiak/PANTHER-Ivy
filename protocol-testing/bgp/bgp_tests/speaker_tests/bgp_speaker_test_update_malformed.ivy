@@ -53,7 +53,7 @@ after init {
     acceptable_error(bgp_error_code.fsm_error) := true;
 
     # ENABLING assignments -- WITHOUT THESE THE TEST FAILS ON ITS OWN SUCCESS PATH.
-    # bgp_notification_message.ivy:115 evaluates `require acceptable_error(...)` on
+    # bgp_notification_message.ivy:146 evaluates `require acceptable_error(...)` on
     # EVERY received NOTIFICATION, and acceptable_error is initialised all-false.
     # The conformant answer to a malformed UPDATE is update_mess_error, so leaving
     # it out makes the correct IUT response fail that require *at receive* -- and
@@ -167,11 +167,4 @@ export action _finalize = {
     # the specific subcode in a predicate over RECEIVED state, and subsumes
     # liveness -- a silent IUT leaves the relation all-false and fails here.
     require received_update_suberror(bgp_update_error_subcode.malformed_attribute_list); # [rfc4271:6.3:malformed_attribute_list]
-
-    # NOT copied from bgp_speaker_test_update_withdraw.ivy:86:
-    #   require ~received_unexpected_notification
-    # `received_unexpected_notification` is declared at bgp_notification_message.ivy:87,
-    # initialised false at :93, and never set true anywhere in the model -- a tautology,
-    # already documented as such at bgp_speaker_test_fsm_events.ivy:97-99. Importing it
-    # would add exactly the vacuous-assertion class this test exists to avoid.
 }
