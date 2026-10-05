@@ -17,6 +17,10 @@
 # make the compiler emit 4B-iteration loops for unbound assignments such as
 # `conn_state(C, D) := connect`; uninterpreted sorts compile to lazy hash_thunks
 # with no enumeration.
+# NOTE: that `conn_state(C, D)` is the HISTORICAL 2-ary form, quoted here only
+# because it is the assignment the bv[32] catastrophe was measured on. The
+# current declaration is 3-ary -- `conn_state(C, D, I:conn_inst)` in
+# bgp_stack/bgp_fsm.ivy -- so do not read this line as the live signature.
 #
 # This type previously carried an uninterpreted `bgp_id_lt` relation with
 # total-order axioms. Those made every Z3 generator diverge: bgp_id maps to an
@@ -56,6 +60,24 @@ interpret retry_count -> bv[8]
 # iBGP (same AS) vs eBGP (different AS) peering [rfc4271:5.1.2]
 object peer_type = {
     type this = {ibgp, ebgp}
+}
+
+# Connection instance within one (local, remote) pair [rfc4271:6.8].
+# A collision is two parallel connections between the SAME pair, so the pair key
+# alone cannot name them. Two values only: a finite enum costs x2 in the generator,
+# while an unbounded_sequence or bv[n] index would reintroduce the 4B-iteration init
+# loop documented on `type bgp_id` above.
+#
+# Declared HERE rather than in bgp_stack/bgp_fsm.ivy on purpose: both
+# bgp_stack/bgp_open_message.ivy and the shim-free control harness
+# bgp_tests/verification/bgp_verify_error_queue.ivy must see this sort, and
+# neither can see bgp_fsm -- open_message's only include is bgp_optional_params,
+# and the control deliberately excludes bgp_fsm because bgp_fsm mixes into
+# net.connected/net.accept while the control instantiates no network module.
+# Both closures include bgp_type ahead of bgp_open_message
+# (bgp_shims/bgp_shim.ivy:31 before :38; bgp_verify_error_queue.ivy:55 before :79).
+object conn_inst = {
+    type this = {existing, incoming}
 }
 
 

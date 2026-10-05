@@ -100,10 +100,10 @@ export path_attr.next_hop.handle
 #   not in this Ivy invariant — the model has no separate slot for the
 #   transient TCP leg.
 export action _finalize = {
-    require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid) = bgp_connection_state.established
-          | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid) = bgp_connection_state.idle;
-    require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid) = bgp_connection_state.established
-          | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid) = bgp_connection_state.idle;
+    require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.established
+          | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_b.bgpid, conn_inst.existing) = bgp_connection_state.idle;
+    require conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid, conn_inst.existing) = bgp_connection_state.established
+          | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid, conn_inst.existing) = bgp_connection_state.idle;
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]
     require ~received_unexpected_notification; # [rfc4271:6]
 }
