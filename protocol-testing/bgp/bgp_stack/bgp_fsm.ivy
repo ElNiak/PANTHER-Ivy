@@ -335,7 +335,7 @@ action collision_resolved(a:bgp_id, b:bgp_id, inst:conn_inst, local_lost:bool) =
     hdr.code := bgp_header_error_subcode.not_a_mess;
     var none_sub : bgp_error_subcode;
     none_sub := hdr;
-    queued_suberror(L) := none_sub;
+    queued_suberror(loser_id) := none_sub;
     collision_fired := true;
     # READ-BACK of the arming, never a second unconditional set -- see the
     # declaration note at the top of this file. Deleting the three arming lines
