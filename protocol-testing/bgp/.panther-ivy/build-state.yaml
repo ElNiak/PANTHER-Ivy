@@ -23,11 +23,11 @@ decisions:
 - Group D Scenario 1 (OpenConfirm collision, MUSTs 6.8.1/2/3/5) IMPLEMENTED and witnessed
   in-model.
 - 'SUPERSEDED 2026-10-05: Group D Scenario 2 (Established collision, 6.8.4) is DROPPED.
-  The before-guard at bgp_fsm.ivy:75-80 admits an OPEN only when a connection is open_sent
-  or open_confirm, so the Established branch cannot fire; revision 2 widened it and
-  the resulting assertion was unsatisfiable, because the Cease that evidences 6.8.5
-  is the same event that idles the connection 6.8.4 says to preserve. Recorded as
-  unreachable; needs instance-aware NOTIFICATION teardown.'
+  The before-guard at bgp_fsm.ivy:75-80 (now ~:119-123) admits an OPEN only when a
+  connection is open_sent or open_confirm, so the Established branch cannot fire;
+  revision 2 widened it and the resulting assertion was unsatisfiable, because the
+  Cease that evidences 6.8.5 is the same event that idles the connection 6.8.4 says
+  to preserve. Recorded as unreachable; needs instance-aware NOTIFICATION teardown.'
 - '2026-10-05 Step 3: the WHOLE OpenConfirm collision resolution is gated on arriving_inst
   = conn_inst.incoming, not merely the incoming-cell write. A collision is two parallel
   connections [rfc4271:6.8]; with arriving_inst = existing the model holds one, and
@@ -45,6 +45,30 @@ decisions:
   B and C, so ~ivy is the IMPL path and it holds B''s key.'
 - '2026-10-05 Step 7: rfc4271:6.8.3 is NOT bracketed. No OpenConfirm scan exists,
   so a tag would credit coverage for an unimplemented MUST.'
+- '2026-10-05 (user, 9522fb228136): received_unexpected_notification DELETED -- declared,
+  initialised false, never set true, asserted by seven _finalize requires. The receive-side
+  require acceptable_error(...) at bgp_notification_message.ivy:146 is the single
+  [rfc4271:6] oracle. Two-tier tolerated/expected setter rejected (would score tester-timing
+  races NON_COMPLIANT).'
+- '2026-10-05 (user, 9522fb228136): the collision test whitelists cease_error ([rfc4271:6.8.5])
+  -- a conforming IUT closes a resolved collision with a Cease, which the empty whitelist
+  rejected at receive.'
+- '2026-10-05 (user, 6f37f4607e80): RATIFIED builder decision 2a29a2fd39c9 -- the
+  6.8 resolution fires only when the OPEN arrives on the incoming instance ([rfc4271:6.8]
+  "collides with the connection over which the OPEN message is received").'
+- '2026-10-05 (user R6, 5638733366ca): bgp_fsm.ivy:338 queued_suberror(L) -> queued_suberror(loser_id),
+  submodule cad08bd2. The capitalised L was a free logical variable that reset every
+  speaker subcode.'
+- '2026-10-05 (user R7, 987ee22bdbfa): collision test -- honest header and notes,
+  [rfc4271:8.2.2:openconfirm] on the two _finalize state requires, four empty before-blocks
+  and slept_bgp deleted.'
+- '2026-10-05 (user R8, 0a9c8a4e4bd3): the only [rfc4271:6.8.3] tag (collision test)
+  and the only [rfc4271:6.8.4] tag (bgp_fsm.ivy no-op branch) UN-BRACKETED -- an unimplemented
+  / unmodelled MUST earns no coverage.'
+- '2026-10-05 (provenance, no user ruling): the closed-form [rfc4271:4.2] guard at
+  bgp_open_message.ivy:172-173 was builder-applied in 50cb5e73 as a logically equivalent
+  rewrite (solver reachability, no spec change); the G4 critics of fe7111a790e1 accepted
+  the equivalence.'
 layers:
   bgp_deser_update:
     file: bgp_utils/bgp_deser_update.ivy
@@ -54,11 +78,13 @@ layers:
     status: exists
   bgp_fsm:
     file: bgp_stack/bgp_fsm.ivy
-    note: conn_state 3-ary; collision_detect unchanged; collision_resolved(a,b,inst,local_lost)
+    note: 'conn_state 3-ary; collision_detect unchanged; collision_resolved(a,b,inst,local_lost)
       fixes the direction bug, promotes the surviving incoming leg into existing on
       a local loss, idles the transient leg on a local win, and arms is_errored/queued_error=cease_error/queued_suberror
       together; latches collision_fired, collision_cease_armed (read-back), second_open_seen;
-      6.8.3 left unbracketed and marked not implemented
+      6.8.3 left unbracketed and marked not implemented; 2026-10-05: :338 now arms
+      queued_suberror(loser_id) only (cad08bd2); stale prose repaired; the 6.8.4 tag
+      un-bracketed (R8)'
     status: complete
   bgp_header_message:
     file: bgp_stack/bgp_header_message.ivy
@@ -69,8 +95,10 @@ layers:
     status: exists
   bgp_notification_message:
     file: bgp_stack/bgp_notification_message.ivy
-    note: is_errored/queued_error are per SPEAKER, not per connection -- known limit
-      of the 6.8.5 arming
+    note: 'is_errored/queued_error are per SPEAKER, not per connection -- known limit
+      of the 6.8.5 arming; 2026-10-05: received_unexpected_notification deleted (never
+      set true); the receive-side acceptable_error require (:146) is the single [rfc4271:6]
+      oracle'
     status: exists
   bgp_open_message:
     file: bgp_stack/bgp_open_message.ivy
@@ -111,7 +139,10 @@ layers:
     note: 'CORRECTED: the file already existed; it was de-vacuated, not created. ONE
       scenario, not two -- Scenario 2 (6.8.4) dropped as unreachable. _finalize gained
       `require second_open_seen -> (collision_fired & collision_cease_armed)`, an
-      implication because the scenarios run non-deterministically.'
+      implication because the scenarios run non-deterministically.; 2026-10-05: cease_error
+      whitelisted ([rfc4271:6.8.5]); dead ~received_unexpected_notification require,
+      four empty before-blocks and slept_bgp deleted; honest header; [rfc4271:8.2.2:openconfirm]
+      on the two state requires; the 6.8.3 tag un-bracketed (R8)'
     status: complete
   bgp_speaker_test_update:
     file: bgp_tests/speaker_tests/bgp_speaker_test_update.ivy
@@ -132,34 +163,44 @@ layers:
     status: complete
 methodology: nct
 open_items:
-- 'CORRECTED: the owed gate is G4, NOT ''G1 cycle 4''. G1 is an exploration gate and
-  this is model extension. G2 is owed on bgp_stack/bgp_fsm.ivy and bgp_entities/ivy_bgp_speaker_behavior.ivy;
-  G3 is owed on bgp_tests/speaker_tests/bgp_speaker_test_collision.ivy. All three
-  are hook-recorded as dispatched and await the orchestrator''s turn-boundary fan-out.'
-- Submodule pointer in PANTHER parent not yet updated
+- 'RESOLVED 2026-10-05 (plan bgp-glittery-deer): every gate owed on the 6.8 work was
+  fanned out and hand-counted (record/return-shape.py tallies UNREADABLE x3 in this
+  harness, so each hook ABSTAIN row is superseded). G2 on bgp_fsm.ivy SOUND (256234d721a4);
+  G3 on the collision test UNSOUND #304 (fdad1af2436f, empty acceptable_error whitelist)
+  then SOUND after the fix (3067f04c1bd5); G2 on the Stage 3 stack edits SOUND (f415785d5558);
+  G4 on the control SOUND three times (fe7111a790e1, 536c04e1c252, 7c809f2aaf65).
+  The G2 record on ivy_bgp_speaker_behavior.ivy was paired by a verdict that did not
+  review it.'
 - 'DEFERRED, needs a running binary: the mutation check of each new assertion. The
   de-vacuation is unproven by execution; what Steps 3-7 deliver is a reachable branch
   plus a latch that fails under mutation, verified by compile and by the Scenario
   1 read-through.'
-- 'DEFERRED: bgp_notification_message.ivy:127''s invariant obligation at the new fourth
-  arming site. collision_resolved lives in bgp_fsm.ivy and the only terminating harness
-  excludes bgp_fsm by design. A second control file including bgp_fsm is the honest
-  route.'
+- 'DEFERRED: bgp_notification_message.ivy:125 (was :127)''s invariant obligation at
+  the new fourth arming site. collision_resolved lives in bgp_fsm.ivy and the only
+  terminating harness excludes bgp_fsm by design. A second control file including
+  bgp_fsm is the honest route.'
 - 'DEFERRED: Step 5''s socket routing is wire-side only; ivy_compile is the only gate
   available.'
 - 'DEFERRED: the 6.8.5 wire Cease and 6.8.2''s second arm.'
-- 'OPEN DEFECT found this session: the Step 1b open_conn_recv resets in hold_timer_expired
-  (bgp_fsm.ivy:225) and manual_stop (:241) are in the WRONG ORIENTATION. open_conn_recv(S,D,I)
-  is keyed sender-first, so resetting open_conn_recv(src,D,I) clears the OPENs src
-  SENT while conn_state(src,D,I) idles the connections src OWNS. Not reachable from
-  bgp_speaker_test_collision.ivy, which exports neither action.'
-- 'OPEN FINDING: after a promotion or a local win, conn_state(impl,B,existing) is
-  open_confirm, which bgp_speaker_test_collision.ivy:103-104 does not admit (established
-  | idle). It now needs a KEEPALIVE(B->impl), matching the C leg''s pre-existing demand
-  at :105-106. NOT widened -- out of the dispatch''s scope.'
 - 'OPEN FINDING: bgp_open_message.ivy:108-111 asserts bgp_fsm''s after-mixin runs
   between the guard and the setter, which contradicts the include order at bgp_shims/bgp_shim.ivy:38,41.
   Undecidable from source; collision_resolved was written order-independently.'
+- 'OPEN (out of scope): bgp_speaker_test_accept.ivy and bgp_speaker_test_join.ivy
+  whitelist no error code (acceptable_error), so a teardown Cease or a tester-timing
+  hold-timer expiry aborts them at receive -- the defect shape fixed in the collision
+  test on 2026-10-05. The collision test likewise whitelists no hold_timer_expire.'
+- 'OPEN FINDING (G3 3067f04c1bd5, WARNING): the [rfc4271:8.2.2:openconfirm] tags on
+  the collision test _finalize requires (established | idle) can credit the MUST on
+  the idle arm without a KEEPALIVE. Zero coverage delta: the id is already credited
+  at bgp_speaker_test_fsm_events.ivy:54,87.'
+- 'OPEN FINDING: the bare [rfc4271:6] tags (bgp_notification_message.ivy:146, bgp_speaker_test_error.ivy:3)
+  match no exact manifest key; ivy-lsp prefix expansion resolves them to the 26 rfc4271:6.*
+  keys but exact-ID crediting counts none.'
+- 'OPEN FINDING: the cease_error whitelist in the collision test tolerates ANY received
+  Cease, and in a genuine two-connection wire collision the existing-only NOTIFICATION
+  teardown idles the surviving cell, so the IUT''s next KEEPALIVE fails the guard
+  -- the abort point moves rather than disappears. Instance-aware teardown (the 6.8.4
+  follow-on) removes it.'
 protocol: bgp
 started: '2026-04-14T15:28:00Z'
 tracks:
@@ -206,6 +247,23 @@ tracks:
       reason: 'plan revision 2: the fixes collided with each other (event 98c1428384e8,
         hand-counted)'
       verdict: UNSOUND
+    - cycle: 1
+      gate: G2
+      reason: adopted, bgp_fsm.ivy incl. :338 fix (256234d721a4, hand-counted)
+      verdict: SOUND
+    - cycle: 1
+      gate: G3
+      reason: 'adopted, collision test: empty acceptable_error whitelist (fdad1af2436f)'
+      verdict: UNSOUND
+    - cycle: 2
+      gate: G3
+      reason: nine edited tests after the fix (3067f04c1bd5)
+      verdict: SOUND
+    - cycle: 1
+      gate: G4
+      reason: control 8/8, 10/10 pre-edit and post-edit (fe7111a790e1, 536c04e1c252,
+        7c809f2aaf65)
+      verdict: SOUND
     requirement_status:
       rfc4271:6.8.1: witnessed in-model via the collision_fired latch; wire Cease
         deferred
@@ -213,11 +271,14 @@ tracks:
         container IPs resolved at launch, so only one of the two arms is exercised
         per deployment
       rfc4271:6.8.3: NOT IMPLEMENTED -- no OpenConfirm scan exists. collision_detect
-        requires one cell and compares two ids. Tag deliberately left unbracketed
-        so coverage is not credited.
-      rfc4271:6.8.4: UNREACHABLE -- bgp_fsm.ivy:75-80 refuses the Established case.
+        requires one cell and compares two ids. Every 6.8.3 tag is un-bracketed (user
+        ruling R8, 2026-10-05), so coverage credits nothing.
+      rfc4271:6.8.4: NOT MODELLED -- when both sides are Established the OPEN before-guard
+        (bgp_fsm.ivy ~:119-123) refuses the OPEN; when only one side is, it is admitted
+        and lands on the prior = established no-op branch. Tag un-bracketed (R8).
         Needs instance-aware NOTIFICATION teardown; named follow-on.
       rfc4271:6.8.5: arming witnessed in-model via the collision_cease_armed read-back;
-        wire Cease deferred
-    status: model-extension-landed-steps-1-7
+        wire Cease deferred; the collision test now whitelists cease_error, so a conforming
+        IUT Cease is tolerated at receive
+    status: model-extension-landed-and-gated
 workflow: workflow-build
