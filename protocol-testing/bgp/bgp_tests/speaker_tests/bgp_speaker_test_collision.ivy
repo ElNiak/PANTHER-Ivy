@@ -131,8 +131,23 @@ export action _finalize = {
     # The wire Cease and the wire collision are deferred; do not read this latch
     # as wire evidence.
     #
-    # No require is added on the WINNER's state: after a promotion the surviving
-    # cell is open_confirm until a KEEPALIVE promotes it, and :103-106 already
-    # admits established | idle.
+    # No require is added on the WINNER's state, and :103-106 is deliberately
+    # NOT widened to admit it (USER RULED 2026-10-05, journal 2a1fbd862904).
+    #
+    # After collision_resolved the surviving cell is open_confirm in BOTH
+    # arbitration arms, which :103-106's `established | idle` does not admit. That
+    # is intentional: [rfc4271:8.2.2] makes the OpenConfirm -> Established
+    # transition MANDATORY on KEEPALIVE rather than conditional, and this test
+    # exports bgp_keepalive_message_event, so a conforming run emits one and the
+    # survivor reaches Established. Keeping the narrow require therefore asserts
+    # that the surviving session is genuinely USABLE after the collision, not
+    # merely not-closed.
+    #
+    # Consequence, by design: a run that terminates at the moment of resolution
+    # FAILS :103. That is a real test outcome -- the run did not carry the
+    # survivor through to Established -- not a defect in the require. Widening to
+    # admit open_confirm was rejected because open_confirm is also the
+    # half-finished-handshake state, so the require would stop distinguishing a
+    # cleanly-resolved collision from a handshake that never completed.
     require second_open_seen -> (collision_fired & collision_cease_armed); # [rfc4271:6.8.1, rfc4271:6.8.5]
 }
