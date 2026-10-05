@@ -97,12 +97,35 @@ action bgpid_to_other_bgpid(src:bgp_id) returns (pid:bgp_id) = {
 }
 
 
+# [rfc4271:6.8] C-leg branch INSERTED AHEAD of the two original branches, which
+# are left exactly as they were.
+#
+# Without it `is_ivy_tester` is true for B and for C (:23-25), so both tester legs
+# resolved to the same socket and bgp_shims/bgp_shim.ivy:133 sent both legs down
+# one connection -- the C-leg socket that bgp_speaker_test_collision.ivy:55 stores
+# under getsock(bgp_ivy_instance_c.ep.addr), with a comment explaining it avoids
+# overwriting B's bookkeeping, was never read.
+#
+# POLARITY, verified rather than assumed: is_ivy_tester is TRUE for B and C, so
+# `~ivy` is the IMPL path -- and it returns B's key, i.e. impl holds *B's* socket,
+# not its own (bgp_shim.ivy:88 writes that key for bid = impl via
+# bgpid_to_other_endpoint's else arm at :85). Both original branches therefore keep
+# their original keys. Rewriting either would break a live mapping SILENTLY,
+# because getsock has no `after init` (bgp_shim.ivy:44) and so no gate here can
+# catch it.
+#
+# The C test is inlined as a direct equality rather than routed through
+# is_ivy_tester, per the hazard note at :15-22.
 action endpoint_to_socket(src:bgp_id) returns (socket:net.socket) = {
-    var ivy := is_ivy_tester(src);
-    if ~ivy {
-        socket := getsock(bgp_ivy_instance_b.ep.addr);
+    if src = bgp_ivy_instance_c.bgpid {
+        socket := getsock(bgp_ivy_instance_c.ep.addr);
     } else {
-        socket := getsock(bgp_impl_instance.ep.addr);
+        var ivy := is_ivy_tester(src);
+        if ~ivy {
+            socket := getsock(bgp_ivy_instance_b.ep.addr);
+        } else {
+            socket := getsock(bgp_impl_instance.ep.addr);
+        }
     }
 }
 

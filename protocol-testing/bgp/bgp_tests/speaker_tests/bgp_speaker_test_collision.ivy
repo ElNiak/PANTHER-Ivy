@@ -106,4 +106,33 @@ export action _finalize = {
           | conn_state(bgp_impl_instance.bgpid, bgp_ivy_instance_c.bgpid, conn_inst.existing) = bgp_connection_state.idle;
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]
     require ~received_unexpected_notification; # [rfc4271:6]
+    # De-vacuation witness for §6.8. The four requires above are satisfied by a
+    # plain handshake plus any teardown, with ZERO collisions: nothing in them
+    # ties the outcome to the collision branch having run.
+    #
+    # An IMPLICATION, not an unconditional require: the header at :6 states the
+    # scenarios are exercised non-deterministically, so a run that never produced
+    # a second OPEN must still pass.
+    #
+    # `second_open_seen` latches in bgp_stack/bgp_fsm.ivy when an OPEN arrives on
+    # the `incoming` instance of a pair already in OpenConfirm -- i.e. exactly
+    # when the model holds the two parallel connections [rfc4271:6.8] is about.
+    # When that happened, §6.8's procedure MUST have run (`collision_fired`,
+    # [rfc4271:6.8.1]) and MUST have armed the NOTIFICATION Cease
+    # (`collision_cease_armed`, [rfc4271:6.8.5]). The second conjunct is a
+    # READ-BACK of is_errored & queued_error = cease_error, so deleting the arming
+    # lines in collision_resolved falsifies it and this require fails.
+    #
+    # WHAT THIS DOES NOT PROVE. The generate guard at
+    # bgp_entities/ivy_bgp_speaker_behavior.ivy:133-134 pins src in {B, C} and
+    # dst = impl, so a second tester-GENERATED OPEN on the single B-impl socket
+    # also derives `incoming` and enters the branch. The latch therefore witnesses
+    # that the §6.8 path COMPOSES AND RUNS -- not that a wire collision occurred.
+    # The wire Cease and the wire collision are deferred; do not read this latch
+    # as wire evidence.
+    #
+    # No require is added on the WINNER's state: after a promotion the surviving
+    # cell is open_confirm until a KEEPALIVE promotes it, and :103-106 already
+    # admits established | idle.
+    require second_open_seen -> (collision_fired & collision_cease_armed); # [rfc4271:6.8.1, rfc4271:6.8.5]
 }
