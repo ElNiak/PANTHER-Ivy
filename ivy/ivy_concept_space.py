@@ -117,7 +117,6 @@ lexer = lex.lex()
 
 # Yacc example
 
-import ply.yacc as yacc
 
 def p_expr_lit(p):
     'expr : lit'

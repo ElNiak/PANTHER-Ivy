@@ -285,7 +285,6 @@ lexer = lex.lex()
 
 # Yacc example
 
-import ply.yacc as yacc
 
 def p_events(p):
     'events : '

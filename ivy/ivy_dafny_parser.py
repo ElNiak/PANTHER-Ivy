@@ -5,7 +5,6 @@ from .ivy_dafny_lexer import *
 from .ivy_dafny_grammar import *
 from .ivy_utils import p_error, parse_with, build_parser
 
-import ply.yacc as yacc
 
 import sys
 parser = build_parser(sys.modules[__name__], 'ivy_dafny_parsetab', start='top')

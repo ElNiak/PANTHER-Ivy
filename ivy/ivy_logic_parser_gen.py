@@ -2,7 +2,6 @@
 # Copyright (c) Microsoft Corporation. All Rights Reserved.
 #
 from .ivy_lexer import *
-import ply.yacc as yacc
 
 # Parser for formulas
 
