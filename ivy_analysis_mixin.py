@@ -300,6 +300,12 @@ class IvyAnalysisMixin:
             result["execution_successful"] = False
             result["service_status"] = "iut_crash"
             result["error_messages"].extend(verdict_info["details"])
+        elif verdict == "INCONCLUSIVE":
+            # The tester never printed test_completed: it did not test the IUT,
+            # so the lifecycle heuristics below must not call it successful.
+            result["execution_successful"] = False
+            result["service_status"] = "inconclusive"
+            result["error_messages"].extend(verdict_info["details"])
         else:
             # UNKNOWN – fall back to compilation + lifecycle heuristics
             if result["has_errors"]:
