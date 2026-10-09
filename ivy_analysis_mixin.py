@@ -312,6 +312,16 @@ class IvyAnalysisMixin:
             result["execution_successful"] = False
             result["service_status"] = "inconclusive"
             result["error_messages"].extend(verdict_info["details"])
+        elif service_name == getattr(self, "service_name", None):
+            # The tester's own output holds no verdict: whatever the reason, the
+            # run did not test the IUT. Other services' rows keep the fallback
+            # below, so an IUT's own output can never fail a run.
+            result["verdict"] = "INCONCLUSIVE"
+            result["execution_successful"] = False
+            result["service_status"] = "inconclusive"
+            result["error_messages"].append(
+                "The tester printed nothing the grader reads"
+            )
         else:
             # UNKNOWN – fall back to compilation + lifecycle heuristics
             if result["has_errors"]:
