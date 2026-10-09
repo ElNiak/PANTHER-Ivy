@@ -270,3 +270,85 @@ class TestTesterCutOffBeforeItsTestEnded:
     def test_output_without_events_or_test_completed_stays_unknown(self):
         result = determine_verdict("=== Starting RUNTIME phase ===\n", "")
         assert result["verdict"] == VERDICT_UNKNOWN
+
+
+class TestIvyFailureLinesRule1:
+    """Rule 1 reads both of the failure lines Ivy's generated test prints.
+
+    Ivy's ``ivy_assert`` and ``ivy_assume`` each print two stdout lines when a
+    requirement fails, the site and then the requirement's source text, and the
+    tester exits with code 1 before it can print test_completed. An assertion
+    is a ``require`` in a monitor on a message the tester received: the tester
+    rejected a message the IUT sent. An assumption is the tester's own
+    generator guard or a ``_finalize`` check.
+    """
+
+    # The last stdout lines of a BGP update-withdraw run on 2026-10-09.
+    ASSERTION_RUN = (
+        "=== Starting RUNTIME phase ===\n"
+        "< show_tcp_accepted\n"
+        "< recv_bgp_open_message(0xc0a86102,0xc0a86103,{pversion:0x4})\n"
+        "< bgp_ivy_instance_b.is_generating(0)\n"
+        'assertion_failed("bgp_fsm.ivy: line 120")\n'
+        'assertion_failed("require conn_state(src, dst, conn_inst.existing)'
+        ' = bgp_connection_state.open_sent")\n'
+    )
+    ASSERTION_SOURCE = (
+        "require conn_state(src, dst, conn_inst.existing)"
+        " = bgp_connection_state.open_sent"
+    )
+
+    # The last stdout lines of a BGP join run on 2026-04-14.
+    ASSUMPTION_RUN = (
+        "< bgp_ivy_instance_b.is_generating(1)\n"
+        'assumption_failed("ivy_bgp_speaker_behavior.ivy: line 134")\n'
+        'assumption_failed("require bgp_message.data = stream_data.empty;")\n'
+    )
+
+    def test_an_assertion_without_test_completed_is_non_compliant(self):
+        result = determine_verdict(self.ASSERTION_RUN, "")
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+
+    def test_assertion_lines_have_their_own_key(self):
+        result = determine_verdict(self.ASSERTION_RUN, "")
+        assert len(result["assertion_failures"]) == 2
+        assert result["assumption_failures"] == []
+
+    def test_assertion_detail_names_the_kind_the_site_and_the_source(self):
+        result = determine_verdict(self.ASSERTION_RUN, "")
+        assert len(result["details"]) == 1
+        detail = result["details"][0]
+        assert detail.startswith("Assertion failed at bgp_fsm.ivy: line 120")
+        assert self.ASSERTION_SOURCE in detail
+        assert "message the IUT sent" in detail
+
+    def test_source_text_with_parentheses_is_kept_whole(self):
+        result = determine_verdict(self.ASSERTION_RUN, "")
+        assert self.ASSERTION_SOURCE in result["assertion_failures"][1]
+
+    def test_assumption_detail_names_the_kind(self):
+        result = determine_verdict(self.ASSUMPTION_RUN, "")
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert len(result["assumption_failures"]) == 2
+        assert result["assertion_failures"] == []
+        detail = result["details"][0]
+        assert detail.startswith(
+            "Assumption failed at ivy_bgp_speaker_behavior.ivy: line 134"
+        )
+        assert "require bgp_message.data = stream_data.empty;" in detail
+        assert "generator guard" in detail
+
+    def test_a_lone_failure_line_still_names_its_kind(self):
+        result = determine_verdict("assertion_failed(oracle)\n", "")
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"][0].startswith("Assertion failed: oracle")
+
+    def test_assertion_outranks_the_exit_it_causes(self):
+        stderr = "bgp_fsm.ivy: line 120: error: assertion failed\nAborted\n"
+        result = determine_verdict(self.ASSERTION_RUN, stderr)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+
+    def test_empty_output_returns_both_keys(self):
+        result = determine_verdict("", "")
+        assert result["assumption_failures"] == []
+        assert result["assertion_failures"] == []

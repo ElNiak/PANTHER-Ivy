@@ -16,7 +16,13 @@ VERDICT_UNKNOWN = "UNKNOWN"
 VERDICT_INCONCLUSIVE = "INCONCLUSIVE"
 
 # -- Pre-compiled patterns --
-ASSUMPTION_FAILED_PATTERN = re.compile(r"assumption_failed\(([^)]*)\)")
+# Ivy's generated test prints each failed requirement as two stdout lines, the
+# site and then the requirement's source text (ivy_to_cpp.py, ivy_assert and
+# ivy_assume). The source text may itself hold parentheses, so a match runs to
+# the last ")" on its line; "." never crosses a newline.
+ASSUMPTION_FAILED_PATTERN = re.compile(r"assumption_failed\((.*)\)")
+ASSERTION_FAILED_PATTERN = re.compile(r"assertion_failed\((.*)\)")
+FAILURE_SITE_PATTERN = re.compile(r"\S+\.ivy: line \d+")
 TEST_COMPLETED_PATTERN = re.compile(r"test_completed")
 PROTOCOL_ACTIVITY_PATTERN = re.compile(r"^[<>]\s", re.MULTILINE)
 
@@ -45,11 +51,47 @@ CRASH_INDICATORS_IUT = [
 ]
 
 
+# What each kind of failure means, for the detail a reader acts on.
+_FAILURE_KINDS = {
+    "Assertion": "a requirement on a message the IUT sent was not met",
+    "Assumption": "a tester generator guard or a _finalize check failed",
+}
+
+
+def _describe_failures(kind: str, contents: List[str]) -> List[str]:
+    """Pair Ivy's site and source-text lines into one detail per failure.
+
+    Args:
+        kind: "Assertion" or "Assumption".
+        contents: The text inside each matched ``..._failed(...)`` line, in
+            stdout order.
+
+    Returns:
+        One detail line per failure, naming the kind, the site and the
+        source text when Ivy printed them.
+    """
+    failures: List[List[str]] = []
+    for content in contents:
+        text = content.strip().strip('"')
+        if FAILURE_SITE_PATTERN.fullmatch(text):
+            failures.append([text, ""])
+        elif failures and failures[-1][0] and not failures[-1][1]:
+            failures[-1][1] = text
+        else:
+            failures.append(["", text])
+    details = []
+    for site, source in failures:
+        head = f"{kind} failed at {site}" if site else f"{kind} failed"
+        body = f": {source}" if source else ""
+        details.append(f"{head}{body} -- {_FAILURE_KINDS[kind]}")
+    return details
+
+
 def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
     """Determine Ivy test verdict from stdout/stderr output.
 
     Verdict precedence:
-    1. assumption_failed(...) in stdout -> NON_COMPLIANT
+    1. assertion_failed(...) or assumption_failed(...) in stdout -> NON_COMPLIANT
     2. Tester crash (segfault/SIGSEGV/dumped core) -> TESTER_CRASH
     3. test_completed in stdout -> NO_VIOLATION_FOUND
     4. Protocol activity (</>  lines) without test_completed -> INCONCLUSIVE
@@ -61,9 +103,16 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
     was cut off before its test ended (a wait shorter than its start, a
     teardown while it was solving): it did not test the IUT.
 
+    Rule 1 reads both of Ivy's failure lines. An assertion_failed line is a
+    ``require`` in a monitor on a message the tester received, so the tester
+    rejected a message the IUT sent; an assumption_failed line is the tester's
+    own generator guard or a ``_finalize`` check. Either way Ivy prints the
+    line and then exits with code 1, before test_completed: that exit is the
+    tester stopping on the evidence, not a cut-off, so rule 1 outranks rule 4.
+
     Rule 2 sits above rules 3 and 4 deliberately. A tester that died cannot
     certify compliance, because the crash may have prevented it from ever
-    reaching the violation. It stays below rule 1 because an assumption failure
+    reaching the violation. It stays below rule 1 because a failed requirement
     is a violation the tester positively observed before dying.
 
     Args:
@@ -72,11 +121,13 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
 
     Returns:
         Dict with keys: verdict (str), details (list[str]),
-        assumption_failures (list[str]).
+        assumption_failures (list[str]), assertion_failures (list[str]). Each
+        failures entry is one matched stdout line; a failure is two of them.
     """
     verdict = VERDICT_UNKNOWN
     details: List[str] = []
     assumption_failures: List[str] = []
+    assertion_failures: List[str] = []
 
     has_stdout = bool(stdout and stdout.strip())
     has_stderr = bool(stderr and stderr.strip())
@@ -86,19 +137,28 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
             "verdict": VERDICT_UNKNOWN,
             "details": ["No stdout/stderr output available"],
             "assumption_failures": [],
+            "assertion_failures": [],
         }
 
     combined = ((stdout or "") + "\n" + (stderr or "")).lower()
 
+    assertion_contents: List[str] = []
+    assumption_contents: List[str] = []
     if has_stdout:
+        for match in ASSERTION_FAILED_PATTERN.finditer(stdout):
+            assertion_failures.append(match.group(0))
+            assertion_contents.append(match.group(1))
         for match in ASSUMPTION_FAILED_PATTERN.finditer(stdout):
             assumption_failures.append(match.group(0))
+            assumption_contents.append(match.group(1))
 
-    if assumption_failures:
+    if assertion_failures or assumption_failures:
         # A violation the tester actually observed is authoritative, even if the
-        # process later died: the evidence was already produced.
+        # process later died: the evidence was already produced. Ivy exits with
+        # code 1 right after printing it, so no test_completed follows.
         verdict = VERDICT_NON_COMPLIANT
-        details.append(f"Found {len(assumption_failures)} assumption failure(s)")
+        details.extend(_describe_failures("Assertion", assertion_contents))
+        details.extend(_describe_failures("Assumption", assumption_contents))
     else:
         # A crashed tester can NEVER certify compliance. This check used to sit
         # behind `if verdict == VERDICT_UNKNOWN`, i.e. AFTER the two
@@ -139,6 +199,7 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
         "verdict": verdict,
         "details": details,
         "assumption_failures": assumption_failures,
+        "assertion_failures": assertion_failures,
     }
 
 
