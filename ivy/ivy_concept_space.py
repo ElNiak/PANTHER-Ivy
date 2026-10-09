@@ -183,9 +183,9 @@ def p_error(p):
     print("Syntax error in input!")
 
 # Build the parser
-import os
-tabdir = os.path.dirname(os.path.abspath(__file__))
-parser = yacc.yacc(tabmodule='concept_space_parsetab',errorlog=yacc.NullLogger(),outputdir=tabdir)
+import sys
+from . import ivy_utils as iu
+parser = iu.build_parser(sys.modules[__name__], 'concept_space_parsetab')
 
 def to_concept_space(s):
     return parser.parse(s)

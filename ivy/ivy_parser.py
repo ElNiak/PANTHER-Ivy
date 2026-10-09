@@ -3084,39 +3084,8 @@ def p_error(token):
     raise iu.ErrorList(error_list)
 
 # Build the parsers
-import hashlib
-import os
-import shutil
-import tempfile
-tabdir = os.path.dirname(os.path.abspath(__file__))
-
-def _grammar_table_name():
-    # Each grammar gets a parser table of its own. The name carries a digest of
-    # the signature PLY computes for the grammar, so a language version whose
-    # grammar differs reads and writes its own table and never rewrites the
-    # table that processes at another version are reading.
-    reflect = yacc.ParserReflect(dict(globals(), start='top'), log=yacc.NullLogger())
-    reflect.get_all()
-    return 'ivy_parsetab_' + hashlib.sha256(reflect.signature().encode('utf-8', 'replace')).hexdigest()[:16]
-
-# PLY writes a table by opening its file for writing, which leaves it empty and
-# then partial while other processes may be importing it. So PLY writes into a
-# scratch directory beside the table and the finished file is renamed into
-# place: a reader sees a whole table or none.
-_tabname = _grammar_table_name()
-try:
-    _tabscratch = tempfile.mkdtemp(prefix='.parsetab-', dir=tabdir)
-except OSError:
-    _tabscratch = None  # the package directory is read-only: build in memory
-try:
-    parser = yacc.yacc(start='top',tabmodule=_tabname,errorlog=yacc.NullLogger(),outputdir=_tabscratch or tabdir,write_tables=_tabscratch is not None,debug=None)
-    if _tabscratch is not None:
-        _fresh = os.path.join(_tabscratch, _tabname + '.py')
-        if os.path.exists(_fresh):
-            os.replace(_fresh, os.path.join(tabdir, _tabname + '.py'))
-finally:
-    if _tabscratch is not None:
-        shutil.rmtree(_tabscratch, ignore_errors=True)
+import sys
+parser = iu.build_parser(sys.modules[__name__], 'ivy_parsetab', start='top')
 #parser = yacc.yacc(start='top',tabmodule='ivy_parsetab',outputdir=tabdir,debug=None)
 #parser = yacc.yacc(start='top',tabmodule='ivy_parsetab')
 # formula_parser = yacc.yacc(start = 'fmla', tabmodule='ivy_formulatab')

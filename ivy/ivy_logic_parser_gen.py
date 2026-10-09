@@ -31,8 +31,8 @@ from .ivy_logic_parser import *
 def p_error(token):
     raise LogicParseError(token,"syntax error")
 
-import os
-tabdir = os.path.dirname(os.path.abspath(__file__))
-formula_parser = yacc.yacc(start = 'fmla', tabmodule='ivy_formulatab',errorlog=yacc.NullLogger(),outputdir=tabdir,debug=None)
+import sys
+from . import ivy_utils as iu
+formula_parser = iu.build_parser(sys.modules[__name__], 'ivy_formulatab', start='fmla')
 #formula_parser = yacc.yacc(start = 'fmla', tabmodule='ivy_formulatab')
-term_parser = yacc.yacc(start = 'term', tabmodule='ivy_termtab',errorlog=yacc.NullLogger(),outputdir=tabdir,debug=None)
+term_parser = iu.build_parser(sys.modules[__name__], 'ivy_termtab', start='term')
