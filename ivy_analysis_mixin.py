@@ -281,6 +281,7 @@ class IvyAnalysisMixin:
         verdict_info = self._determine_ivy_verdict(stdout_content, stderr_content)
         result["verdict"] = verdict_info["verdict"]
         result["assumption_failures"] = verdict_info["assumption_failures"]
+        result["assertion_failures"] = verdict_info["assertion_failures"]
 
         verdict = verdict_info["verdict"]
 
@@ -290,6 +291,11 @@ class IvyAnalysisMixin:
         elif verdict == "NON_COMPLIANT":
             result["execution_successful"] = False
             result["service_status"] = "non_compliant"
+            # The details name each failure's kind, site and source text; the
+            # raw lines follow them.
+            result["error_messages"].extend(verdict_info["details"])
+            for af in verdict_info["assertion_failures"]:
+                result["error_messages"].append(af)
             for af in verdict_info["assumption_failures"]:
                 result["error_messages"].append(af)
         elif verdict == "TESTER_CRASH":
@@ -488,7 +494,8 @@ class IvyAnalysisMixin:
         for verdict logic, regex patterns, and crash indicators.
 
         Returns:
-            Dict with keys: verdict, details, assumption_failures
+            Dict with keys: verdict, details, assumption_failures,
+            assertion_failures
         """
         return determine_verdict(stdout_content, stderr_content)
 
