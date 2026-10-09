@@ -98,11 +98,11 @@ class TestParseTestOutput:
         assert result["passed"] is False
         assert result["verdict"] == "CRASH"
 
-    def test_parse_protocol_activity_no_violation(self):
+    def test_parse_protocol_activity_alone_is_inconclusive(self):
         stdout = "> quic_connected\n< quic_packet\n"
         result = parse_test_output(stdout)
-        assert result["passed"] is True
-        assert result["verdict"] == "NO_VIOLATION_FOUND"
+        assert result["passed"] is False
+        assert result["verdict"] == "INCONCLUSIVE"
 
 
 class TestGenerateTestCommandsPathAgnostic:

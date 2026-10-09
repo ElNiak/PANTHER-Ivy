@@ -12,6 +12,8 @@ VERDICT_NO_VIOLATION_FOUND = "NO_VIOLATION_FOUND"
 VERDICT_TESTER_CRASH = "TESTER_CRASH"
 VERDICT_IUT_CRASH = "IUT_CRASH"
 VERDICT_UNKNOWN = "UNKNOWN"
+# The tester never printed test_completed, so the run did not test the IUT.
+VERDICT_INCONCLUSIVE = "INCONCLUSIVE"
 
 # -- Pre-compiled patterns --
 ASSUMPTION_FAILED_PATTERN = re.compile(r"assumption_failed\(([^)]*)\)")
@@ -50,9 +52,14 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
     1. assumption_failed(...) in stdout -> NON_COMPLIANT
     2. Tester crash (segfault/SIGSEGV/dumped core) -> TESTER_CRASH
     3. test_completed in stdout -> NO_VIOLATION_FOUND
-    4. Protocol activity (</>  lines) -> NO_VIOLATION_FOUND
+    4. Protocol activity (</>  lines) without test_completed -> INCONCLUSIVE
     5. IUT crash (connection reset/timeout, nothing else matched) -> IUT_CRASH
     6. No output -> UNKNOWN
+
+    Rule 4 is not a pass. Ivy's generated test prints test_completed after it
+    finalizes, every time, so protocol activity without it means the tester
+    was cut off before its test ended (a wait shorter than its start, a
+    teardown while it was solving): it did not test the IUT.
 
     Rule 2 sits above rules 3 and 4 deliberately. A tester that died cannot
     certify compliance, because the crash may have prevented it from ever
@@ -110,8 +117,11 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
             verdict = VERDICT_NO_VIOLATION_FOUND
             details.append("test_completed marker found, no assumption failures")
         elif has_stdout and PROTOCOL_ACTIVITY_PATTERN.search(stdout):
-            verdict = VERDICT_NO_VIOLATION_FOUND
-            details.append("Protocol activity detected without assumption failures")
+            verdict = VERDICT_INCONCLUSIVE
+            details.append(
+                "Protocol activity detected but the tester never printed "
+                "test_completed: the run did not test the IUT"
+            )
         else:
             # IUT indicators stay LAST on purpose. "connection reset" and
             # "broken pipe" occur during ordinary BGP session teardown

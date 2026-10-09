@@ -4,6 +4,7 @@ import pytest
 # `tests` is a package (it has __init__.py), so `._shared` resolved to
 # tests/_shared.py, which does not exist -- this whole file was uncollectable.
 from .._shared import (
+    VERDICT_INCONCLUSIVE,
     VERDICT_IUT_CRASH,
     VERDICT_NO_VIOLATION_FOUND,
     VERDICT_NON_COMPLIANT,
@@ -25,9 +26,9 @@ class TestDetermineVerdict:
         result = determine_verdict("test_completed\n", "")
         assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
 
-    def test_protocol_activity_returns_no_violation_found(self):
+    def test_protocol_activity_alone_is_inconclusive(self):
         result = determine_verdict("> quic_connected\n< quic_packet\n", "")
-        assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
 
     def test_tester_crash_segfault(self):
         result = determine_verdict("", "Segmentation fault")
@@ -87,7 +88,7 @@ class TestVerdictEquivalence:
         [
             ("assumption_failed(test)\n", "", "NON_COMPLIANT"),
             ("test_completed\n", "", "NO_VIOLATION_FOUND"),
-            ("> quic_connected\n< quic_packet\n", "", "NO_VIOLATION_FOUND"),
+            ("> quic_connected\n< quic_packet\n", "", "INCONCLUSIVE"),
             ("", "Segmentation fault", "TESTER_CRASH"),
             ("", "connection reset", "IUT_CRASH"),
             ("", "", "UNKNOWN"),
@@ -218,15 +219,54 @@ class TestCrashNeverCertifiesCompliance:
         assert result["verdict"] == VERDICT_NON_COMPLIANT
 
     def test_connection_reset_with_activity_is_not_an_iut_crash(self):
-        """Normal BGP teardown [rfc4271:6.7] must stay NO_VIOLATION_FOUND.
+        """Normal BGP teardown [rfc4271:6.7] never blames the implementation.
 
-        IUT indicators are deliberately ranked below the pass heuristics; a
+        IUT indicators are deliberately ranked below the activity rule; a
         session that closes cleanly logs "connection reset" all the time.
+        Without test_completed the run is inconclusive, never an IUT crash.
         """
         stdout = "> bgp_open\n< bgp_keepalive\n"
         result = determine_verdict(stdout, "connection reset by peer")
-        assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
 
     def test_crash_detail_names_the_matched_indicator(self):
         result = determine_verdict("", self.TIMEOUT_CORE)
         assert any("dumped core" in d for d in result["details"])
+
+
+class TestTesterCutOffBeforeItsTestEnded:
+    """A tester that never printed test_completed did not test the IUT.
+
+    Ivy's generated test prints test_completed after it finalizes, every time.
+    A run torn down before that point (a wait shorter than the tester's start,
+    a teardown during solving) leaves only the protocol events it had reached,
+    so nothing it saw can certify the implementation under test.
+    """
+
+    # The shape of such a run: an accepted connection, an OPEN and a KEEPALIVE
+    # received, then nothing more; no failure, no crash, no completion line.
+    CUT_OFF = (
+        "=== Starting RUNTIME phase ===\n"
+        "< show_tcp_accepted\n"
+        "< show_net_recv_bgp\n"
+        "< recv_bgp_open_message(0xc0a86102,0xc0a86103,{pversion:0x4})\n"
+        "< bgp_ivy_instance_b.is_generating(0)\n"
+        "< recv_bgp_keepalive_message(0xc0a86102,0xc0a86103,{},{length:0x13})\n"
+    )
+
+    def test_events_without_test_completed_are_inconclusive(self):
+        result = determine_verdict(self.CUT_OFF, "")
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+        assert any("test_completed" in d for d in result["details"])
+
+    def test_events_with_test_completed_are_no_violation_found(self):
+        result = determine_verdict(self.CUT_OFF + "test_completed\n", "")
+        assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
+
+    def test_an_iut_indicator_without_events_is_still_an_iut_crash(self):
+        result = determine_verdict("=== Starting RUNTIME phase ===\n", "broken pipe")
+        assert result["verdict"] == VERDICT_IUT_CRASH
+
+    def test_output_without_events_or_test_completed_stays_unknown(self):
+        result = determine_verdict("=== Starting RUNTIME phase ===\n", "")
+        assert result["verdict"] == VERDICT_UNKNOWN
