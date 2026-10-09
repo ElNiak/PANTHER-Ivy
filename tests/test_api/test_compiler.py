@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from api.compiler import (
+from ...api.compiler import (
     generate_compile_commands,
     parse_compile_output,
 )
-from api.types import CommandResult, CompileResult, DiagnosticItem
+from ...api.types import CommandResult, CompileResult, DiagnosticItem
 
 
 SUBMODULE_ROOT = Path(__file__).resolve().parents[2]
@@ -213,38 +213,38 @@ class TestExtractTestDirectory:
     """Tests for _extract_test_directory helper."""
 
     def test_client_test(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_client_test_stream") == "client_tests"
 
     def test_server_test(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_server_test_stream") == "server_tests"
 
     def test_mim_test(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_mim_test_stream") == "mim_tests"
 
     def test_attacker_maps_to_server(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_attacker_replay") == "server_tests"
 
     def test_mim_precedence_over_client(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_client_mim_test") == "mim_tests"
 
     def test_unknown_falls_back_to_oppose_role(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         # Default role_name="server", oppose_role("server") = "client"
         assert _extract_test_directory("quic_test_stream") == "client_tests"
 
     def test_unknown_with_client_role(self):
-        from api.compiler import _extract_test_directory
+        from ...api.compiler import _extract_test_directory
 
         assert _extract_test_directory("quic_test_stream", role_name="client") == "server_tests"
 

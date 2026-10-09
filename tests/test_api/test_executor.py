@@ -3,8 +3,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from api.executor import IvyExecutor
-from api.types import CommandResult, ExecutionResult
+from ...api.executor import IvyExecutor
+from ...api.types import CommandResult, ExecutionResult
 
 
 class TestIvyExecutor:
