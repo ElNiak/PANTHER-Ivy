@@ -7138,6 +7138,7 @@ int ask_ret(long long bound) {
 
             bool is_LineInFinalizeAction = isLineInFinalizeAction(path, str, lineNum);
             std::cerr << "is_LineInFinalizeAction: " << is_LineInFinalizeAction << "\\n";
+            std::cerr << "is_generating: " << _generating << "\\n";
             if (!is_LineInFinalizeAction) __ivy_exit(1);
         }
     }
