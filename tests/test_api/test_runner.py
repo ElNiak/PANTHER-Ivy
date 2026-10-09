@@ -140,3 +140,20 @@ class TestGenerateTestCommandsPathAgnostic:
                 protocol="quic",
                 base_path=None,
             )
+
+
+class TestParseTestOutputCutOffTester:
+    """A tester that never printed test_completed is not a pass, and says why."""
+
+    CUT_OFF = "< show_tcp_accepted\n< recv_bgp_open_message(0x1,0x2,{})\n"
+
+    def test_cut_off_tester_is_inconclusive_and_names_the_missing_line(self):
+        result = parse_test_output(self.CUT_OFF)
+        assert result["passed"] is False
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert "test_completed" in result["details"]
+
+    def test_no_output_keeps_its_own_details(self):
+        result = parse_test_output("")
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert result["details"] == "No test execution evidence found"

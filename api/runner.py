@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from ._shared import (
+    VERDICT_INCONCLUSIVE,
     VERDICT_IUT_CRASH,
     VERDICT_NON_COMPLIANT,
     VERDICT_NO_VIOLATION_FOUND,
@@ -96,7 +97,7 @@ def parse_test_output(stdout: str, stderr: str = "") -> Dict:
     Delegates to _shared.determine_verdict() for the core logic, then maps
     internal verdict names to API-level names:
     - TESTER_CRASH / IUT_CRASH -> "CRASH"
-    - UNKNOWN -> "INCONCLUSIVE"
+    - INCONCLUSIVE / UNKNOWN -> "INCONCLUSIVE", each with its own details
 
     Args:
         stdout: Standard output from the test binary.
@@ -121,6 +122,10 @@ def parse_test_output(stdout: str, stderr: str = "") -> Dict:
         verdict = "NO_VIOLATION_FOUND"
         passed = True
         details = "Test completed successfully"
+    elif internal_verdict == VERDICT_INCONCLUSIVE:
+        verdict = "INCONCLUSIVE"
+        passed = False
+        details = "Protocol activity but no test_completed: the IUT was not tested"
     else:
         verdict = "INCONCLUSIVE"
         passed = False
