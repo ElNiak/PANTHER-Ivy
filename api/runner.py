@@ -117,7 +117,9 @@ def parse_test_output(stdout: str, stderr: str = "") -> Dict:
     elif internal_verdict == VERDICT_NON_COMPLIANT:
         verdict = "NON_COMPLIANT"
         passed = False
-        details = "Assumption violation detected"
+        # Each detail names the failure's kind (assertion or assumption), its
+        # site and its source text.
+        details = "; ".join(result["details"])
     elif internal_verdict == VERDICT_NO_VIOLATION_FOUND:
         verdict = "NO_VIOLATION_FOUND"
         passed = True

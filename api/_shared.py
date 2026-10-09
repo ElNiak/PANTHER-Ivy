@@ -9,6 +9,7 @@ regex patterns, crash indicators, and role utilities.
 """
 
 from .._shared import (  # relative import: api/ -> parent package -> _shared.py
+    ASSERTION_FAILED_PATTERN,
     ASSUMPTION_FAILED_PATTERN,
     CRASH_INDICATORS_IUT,
     CRASH_INDICATORS_TESTER,
@@ -27,6 +28,7 @@ from .._shared import (  # relative import: api/ -> parent package -> _shared.py
 )
 
 __all__ = [
+    "ASSERTION_FAILED_PATTERN",
     "ASSUMPTION_FAILED_PATTERN",
     "CRASH_INDICATORS_IUT",
     "CRASH_INDICATORS_TESTER",

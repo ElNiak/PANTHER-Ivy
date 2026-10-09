@@ -81,6 +81,27 @@ class TestParseTestOutput:
         assert result["passed"] is False
         assert result["verdict"] == "NON_COMPLIANT"
 
+    def test_parse_assertion_failed_names_the_kind_and_the_site(self):
+        # The last stdout lines of a BGP update-withdraw run on 2026-10-09.
+        stdout = (
+            "< recv_bgp_open_message(0x1,0x2,{})\n"
+            'assertion_failed("bgp_fsm.ivy: line 120")\n'
+            'assertion_failed("require conn_state(src, dst, conn_inst.existing)'
+            ' = bgp_connection_state.open_sent")\n'
+        )
+        result = parse_test_output(stdout)
+        assert result["passed"] is False
+        assert result["verdict"] == "NON_COMPLIANT"
+        assert result["details"].startswith(
+            "Assertion failed at bgp_fsm.ivy: line 120"
+        )
+
+    def test_assertion_pattern_is_exported_beside_the_assumption_one(self):
+        from ...api import _shared as api_shared
+
+        assert "ASSERTION_FAILED_PATTERN" in api_shared.__all__
+        assert api_shared.ASSERTION_FAILED_PATTERN.search('assertion_failed("x")')
+
     def test_parse_crash(self):
         stdout = ""
         stderr = "Segmentation fault (core dumped)"
