@@ -102,5 +102,20 @@ ivy/lib/
 docs/plans/
 docs/*.md
 .ivy-cache/
-.panther-ivy/
 outputs/
+
+# A home's state directory (`.panther-ivy/` in a protocol directory, in the
+# plugin home or at the root): its four record directories are tracked, so the
+# derivation chain survives a clean and travels with the models; everything
+# else there (the flag, the journal and its archive, lock sidecars, dossier
+# exports) is ignored. Git cannot re-include a path under an excluded
+# directory, so the directory's contents are ignored, not the directory itself.
+# The leading `**/` keeps each line matching at every depth. Temporary files
+# and lock sidecars stay ignored even beside a record.
+**/.panther-ivy/*
+!**/.panther-ivy/determinations/
+!**/.panther-ivy/tickets/
+!**/.panther-ivy/efforts/
+!**/.panther-ivy/preserved/
+**/.panther-ivy/**/*.tmp
+**/.panther-ivy/**/*.lock
