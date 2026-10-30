@@ -1,12 +1,18 @@
 #
 # Copyright (c) Microsoft Corporation. All Rights Reserved.
 #
-from . import ivy
+# Ivy's Tk user interface, which showing a model never uses: a Python built without
+# Tk (a headless container) still shows the model.
+try:
+    from . import ivy
+    from . import tk_ui as ui
+except ImportError as e:
+    if e.name not in ("tkinter", "_tkinter"):
+        raise
 from . import ivy_interp as itp
 from . import ivy_actions as act
 from . import ivy_utils as utl
 from . import ivy_logic_utils as lut
-from . import tk_ui as ui
 from . import ivy_logic as lg
 from . import ivy_utils as iu
 from . import ivy_module as im

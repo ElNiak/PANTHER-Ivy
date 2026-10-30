@@ -1,13 +1,11 @@
 #lang ivy1.7
 
-# BGP test scenario types for Z3-friendly message generation [rfc4271:4.3]
+# RETIRED 2026-10-21 (build effort e-4b6d6dcf62d3, B1). NOTHING INCLUDES THIS FILE.
 #
-# Each scenario represents an RFC-valid message template. Z3 picks a
-# scenario (finite enum); the builder constructs the message deterministically.
-
-# malformed_attr_list is the only RFC-INVALID scenario in this enum: it declares a
-# Withdrawn Routes Length far larger than the message can hold, to exercise
-# [rfc4271:6.3] Malformed Attribute List on the receiving speaker. Any test that
-# exports generate_update without pinning `scen` must exclude it explicitly --
-# see bgp_speaker_test_update.ivy's before-block.
+# This enum used to select the UPDATE scenario through generate_update's `scen`
+# parameter. bgp_scenario_builder.ivy now exports one generator per scenario
+# (generate_update_announce_single, _announce_multihop, _withdraw_single,
+# _replace_route, _empty, _malformed_attr_list), so no scenario value is read
+# anywhere. Its RFC tags are deliberately unbracketed (rfc4271 4.3, 6.3): a file
+# no test includes must earn no coverage. Delete it once the user approves.
 type update_scenario = {announce_single, announce_multihop, withdraw_single, replace_route, empty_update, malformed_attr_list}

@@ -29,7 +29,6 @@ include ivy_bgp_speaker_behavior
 include bgp_locale
 
 include bgp_type
-include bgp_community
 include bgp_header_message
 include bgp_keepalive_message
 include bgp_notification_message
@@ -134,18 +133,6 @@ action send_wrapped_message(src:bgp_id, dst:bgp_id) = {
     header_payload := stream_data.empty;
     header_length  := 0;
     call send_bgp_header_message(src,dst,hdr);
-}
-
-after bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message){
-    if _generating {
-        var spkt := bgp_message_serdes.to_bytes(bgp_message);
-        var pkts := bm.arr.empty;
-        pkts := pkts.append(spkt);
-        var ok := net.send_tcp(endpoint_to_pid(src),endpoint_to_socket(src),endpoint_to_pid(dst),pkts);
-        header_payload := stream_data.empty;
-        header_length  := 0;
-        call send_bgp_header_message(src,dst,bgp_message);
-    }
 }
 
 import action send_bgp_header_message(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message)

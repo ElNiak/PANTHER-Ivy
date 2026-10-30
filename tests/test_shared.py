@@ -277,7 +277,8 @@ class TestIvyFailureLinesRule1:
 
     Ivy's ``ivy_assert`` and ``ivy_assume`` each print two stdout lines when a
     requirement fails, the site and then the requirement's source text, and the
-    tester exits with code 1 before it can print test_completed. An assertion
+    tester exits with code 1 before it can print test_completed, except after a
+    failed ``_finalize`` check. An assertion
     is a ``require`` in a monitor on a message the tester received: the tester
     rejected a message the IUT sent. An assumption is the tester's own
     generator guard or a ``_finalize`` check.
@@ -352,3 +353,180 @@ class TestIvyFailureLinesRule1:
         result = determine_verdict("", "")
         assert result["assumption_failures"] == []
         assert result["assertion_failures"] == []
+
+
+class TestAssumptionCaseFromIvyFlags:
+    """Rule 1 names each failed assumption's case from Ivy's stderr flags.
+
+    For each failed assumption Ivy's ``ivy_assume`` prints, on stderr, the
+    requirement's source text, "<site>: error: assumption failed" and
+    "is_LineInFinalizeAction: 0|1". The k-th failure at a site takes the k-th
+    such block at that site. The fixtures are real FRR tester runs.
+    """
+
+    OUTSIDE = (
+        "outside _finalize: a generator guard or a check on a message the IUT sent"
+    )
+
+    # A failed _finalize check: the run goes on to test_completed (2026-10-19).
+    FINALIZE_STDOUT = (
+        'assumption_failed("bgp_speaker_test_generator_guard_probe.ivy: line 97")\n'
+        'assumption_failed("require update_sent; # [rfc4271:4.3]")\n'
+        "test_completed\n"
+    )
+    FINALIZE_STDERR = (
+        '"require update_sent; # [rfc4271:4.3]"\n'
+        "bgp_speaker_test_generator_guard_probe.ivy: line 97:"
+        " error: assumption failed\n"
+        "is_LineInFinalizeAction: 1\n"
+        "is_generating: 0\n"
+    )
+
+    # A failure outside _finalize, from a tester that printed no generating
+    # line (2026-08-28).
+    OUTSIDE_STDOUT = (
+        'assumption_failed("ivy_bgp_speaker_behavior.ivy: line 107")\n'
+        'assumption_failed("require is_ivy_tester(src);")\n'
+    )
+    OUTSIDE_STDERR = (
+        '"require is_ivy_tester(src);"\n'
+        "ivy_bgp_speaker_behavior.ivy: line 107: error: assumption failed\n"
+        "is_LineInFinalizeAction: 0\n"
+    )
+
+    # Two failed _finalize checks in one run, with Ivy's debug lines between
+    # the two blocks (2026-04-15).
+    TWO_STDOUT = (
+        'assumption_failed("bgp_speaker_test_update.ivy: line 70")\n'
+        'assumption_failed("require conn_state(bgp_impl_instance.bgpid)'
+        ' = bgp_connection_state.established;")\n'
+        'assumption_failed("bgp_speaker_test_update.ivy: line 71")\n'
+        'assumption_failed("require update_sent;'
+        ' # Forces solver to generate UPDATE before test completes")\n'
+        "test_completed\n"
+    )
+    TWO_STDERR = (
+        '"require conn_state(bgp_impl_instance.bgpid)'
+        ' = bgp_connection_state.established;"\n'
+        "bgp_speaker_test_update.ivy: line 70: error: assumption failed\n"
+        "is_LineInFinalizeAction: 1\n"
+        'DEBUG: Constructing Ivy file path for: "bgp_speaker_test_update"\n'
+        "DEBUG: File exists: yes\n"
+        '"require update_sent;'
+        ' # Forces solver to generate UPDATE before test completes"\n'
+        "bgp_speaker_test_update.ivy: line 71: error: assumption failed\n"
+        "is_LineInFinalizeAction: 1\n"
+    )
+
+    def test_a_finalize_check_is_named(self):
+        result = determine_verdict(self.FINALIZE_STDOUT, self.FINALIZE_STDERR)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"] == [
+            "Assumption failed at bgp_speaker_test_generator_guard_probe.ivy: line 97"
+            ": require update_sent; # [rfc4271:4.3] -- a _finalize check failed"
+        ]
+
+    def test_a_failure_outside_finalize_is_named_outside(self):
+        result = determine_verdict(self.OUTSIDE_STDOUT, self.OUTSIDE_STDERR)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"] == [
+            "Assumption failed at ivy_bgp_speaker_behavior.ivy: line 107"
+            f": require is_ivy_tester(src); -- {self.OUTSIDE}"
+        ]
+
+    def test_no_stderr_block_reads_as_outside(self):
+        result = determine_verdict(self.FINALIZE_STDOUT, "")
+        assert result["details"][0].endswith(f" -- {self.OUTSIDE}")
+
+    def test_each_failure_takes_the_block_at_its_own_site(self):
+        result = determine_verdict(self.TWO_STDOUT, self.TWO_STDERR)
+        assert [d.rsplit(" -- ", 1)[1] for d in result["details"]] == [
+            "a _finalize check failed",
+            "a _finalize check failed",
+        ]
+
+    def test_a_block_is_matched_by_site_not_by_order(self):
+        # Only line 71 has a stderr block: line 70 has no flags of its own.
+        stderr = self.TWO_STDERR.split("DEBUG: File exists: yes\n")[1]
+        result = determine_verdict(self.TWO_STDOUT, stderr)
+        assert [d.rsplit(" -- ", 1)[1] for d in result["details"]] == [
+            self.OUTSIDE,
+            "a _finalize check failed",
+        ]
+
+
+class TestFailedGeneratorGuardIsInconclusive:
+    """A run whose only failures are generator guards did not test the IUT.
+
+    Ivy's ``ivy_assume`` prints "is_generating: 1" after a failure while the
+    tester generates its own message, and 0 while it checks one the IUT sent.
+    The guard fixture is a real FRR run of a BGP probe test whose generator
+    guard fails on the tester's first OPEN (2026-10-19).
+    """
+
+    GUARD = (
+        "a tester generator guard failed while the tester was generating its own"
+        " message: the run did not test the IUT"
+    )
+    GUARD_STDOUT = (
+        "> bgp_open_message_event(0xac120003,0xac120002,{pversion:0x4,"
+        "my_as_number:0x1,hold_time:0xb4,bgp_identifier:0xac120003,"
+        "opt_parm_len:0,opt_params:[]})\n"
+        'assumption_failed("bgp_speaker_test_generator_guard_probe.ivy: line 48")\n'
+        'assumption_failed("require ok;")\n'
+    )
+    GUARD_STDERR = (
+        '"require ok;"\n'
+        "bgp_speaker_test_generator_guard_probe.ivy: line 48:"
+        " error: assumption failed\n"
+        "is_LineInFinalizeAction: 0\n"
+        "is_generating: 1\n"
+    )
+    RECEIVED_STDERR = GUARD_STDERR.replace("is_generating: 1", "is_generating: 0")
+
+    def test_a_failed_generator_guard_is_inconclusive(self):
+        result = determine_verdict(self.GUARD_STDOUT, self.GUARD_STDERR)
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+        assert result["details"] == [
+            "Assumption failed at bgp_speaker_test_generator_guard_probe.ivy: line 48"
+            f": require ok; -- {self.GUARD}"
+        ]
+        assert len(result["assumption_failures"]) == 2
+
+    def test_a_check_on_a_message_the_iut_sent_is_non_compliant(self):
+        result = determine_verdict(self.GUARD_STDOUT, self.RECEIVED_STDERR)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"][0].endswith(
+            " -- a check on a message the IUT sent failed"
+        )
+
+    def test_no_generating_line_stays_non_compliant(self):
+        stderr = self.GUARD_STDERR.replace("is_generating: 1\n", "")
+        result = determine_verdict(self.GUARD_STDOUT, stderr)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"][0].endswith(
+            " -- outside _finalize: a generator guard or a check on a message"
+            " the IUT sent"
+        )
+
+    def test_no_stderr_stays_non_compliant(self):
+        result = determine_verdict(self.GUARD_STDOUT, "")
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+
+    def test_a_finalize_flag_is_never_a_guard(self):
+        stderr = self.GUARD_STDERR.replace(
+            "is_LineInFinalizeAction: 0", "is_LineInFinalizeAction: 1"
+        )
+        result = determine_verdict(self.GUARD_STDOUT, stderr)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"][0].endswith(" -- a _finalize check failed")
+
+    def test_a_guard_beside_an_assertion_failure_is_non_compliant(self):
+        stdout = (
+            'assertion_failed("bgp_fsm.ivy: line 120")\n'
+            'assertion_failed("require conn_state(src, dst) = open_sent")\n'
+            + self.GUARD_STDOUT
+        )
+        result = determine_verdict(stdout, self.GUARD_STDERR)
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+        assert result["details"][1].endswith(f" -- {self.GUARD}")

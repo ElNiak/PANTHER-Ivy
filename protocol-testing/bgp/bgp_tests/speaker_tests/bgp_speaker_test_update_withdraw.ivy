@@ -2,8 +2,8 @@
 
 # BGP UPDATE Withdraw Compliance Test [rfc4271:4.3]
 #
-# Restricted variant of bgp_speaker_test_update that forces the scenario
-# to `withdraw_single`. Exercises withdrawal of a previously-advertised
+# Restricted variant of bgp_speaker_test_update that exports only
+# generate_update_withdraw_single. Exercises withdrawal of a previously-advertised
 # route without any NLRI or path attributes.
 #
 # Per [rfc4271:4.3]: "An UPDATE message might advertise only routes that
@@ -30,8 +30,16 @@ after init {
     acceptable_error(bgp_error_code.fsm_error) := true;
 }
 
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns clear it, so an OPEN after a
+# reconnect stays allowed.
 before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
     if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
     }
 }
 
@@ -47,10 +55,10 @@ before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
     }
 }
 
-# Restrict scenario to withdraw_single — isolated validation of withdraw path.
-before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
+# Restricted to withdraw_single by exporting only its generator — isolated
+# validation of the withdraw path.
+before generate_update_withdraw_single(src:bgp_id, dst:bgp_id) {
     if _generating {
-        require scen = withdraw_single;
         # [rfc4271:8.2.2] FRR must reach Established (receives Ivy's KEEPALIVE)
         # before UPDATE; otherwise rejects with FSM Error 5/2.
         require keepalive_sent;
@@ -66,7 +74,7 @@ after bgp_keepalive_message_event {
     }
 }
 
-after generate_update {
+after generate_update_withdraw_single {
     if _generating {
         update_sent := true;
     }
@@ -75,7 +83,7 @@ after generate_update {
 export bgp_open_message_event
 export bgp_keepalive_message_event
 export bgp_notification_message_event
-export generate_update
+export generate_update_withdraw_single
 
 export action _finalize = {
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]

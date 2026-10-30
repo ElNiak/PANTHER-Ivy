@@ -58,10 +58,10 @@ after init {
 # The stimulus below is offset=0xffffffff (4.29e9) with length=0, which is
 # ~1.07e9 times below the limit of 4611686018427387903. What actually trips the
 # peer is the oracle bound at quic_frame.ivy:987 (offset+length exceeding
-# stream_app_data_end), not the protocol limit of [rfc9000:19.8].
+# stream_app_data_end), not the protocol limit of RFC 9000 §19.8.
 #
 # The bound is unreachable here for three compounding reasons:
-#   1. Offset is a varint, and [rfc9000:16] Table 4 caps a varint at exactly
+#   1. Offset is a varint, and RFC 9000 §16 Table 4 caps a varint at exactly
 #      2^62-1. With length=0 the sum equals the offset, so no encodable frame
 #      can exceed the limit. Raising the constant cannot fix this.
 #   2. The only encodable violation is offset+length > 2^62-1 with length > 0,
@@ -72,7 +72,7 @@ after init {
 #      but its only consumer (quic_frame.ivy:989) is commented out, so the base
 #      checks are never actually bypassed.
 #
-# Making [rfc9000:19.8.2] genuinely testable requires model changes, not a
+# Making [rfc9000:19.8:offset_limit_error] genuinely testable requires model changes, not a
 # change to this file. Recorded by the STREAM coverage audit, 2026-09-07.
 
 before frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {

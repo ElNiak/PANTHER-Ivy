@@ -82,7 +82,6 @@ object bgp_notification_message = {
 
 action   bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message) = {}
 relation is_errored(C:bgp_id)
-relation notification_error_logged(C:bgp_id) # [rfc4271:6.4]
 relation acceptable_error(E:bgp_error_code)
 
 # Receive-side subcode oracle [rfc4271:6.3]. `acceptable_error` above constrains only the
@@ -103,7 +102,6 @@ relation received_update_suberror(S:bgp_update_error_subcode)
 
 after init {
     is_errored(C) := false;
-    notification_error_logged(C) := false;
     acceptable_error(E) := false;
     acceptable_update_suberror(S) := false;
     received_update_suberror(S) := false;
@@ -167,5 +165,4 @@ around bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
             }
         }
     };
-    notification_error_logged(dst) := true; # [rfc4271:6.4]
 }

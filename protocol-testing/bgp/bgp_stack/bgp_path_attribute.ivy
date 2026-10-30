@@ -274,21 +274,36 @@ object path_attr = {
             require ~f.partial;    # [rfc4271:5:partial]
             require open_message_recv(src) & open_message_recv(dst); # [rfc4271:5.1.1]
             require ~origin_present(src);
-            # [rfc4271:5.1.1] ORIGIN value SHOULD NOT be changed by any other speaker
-            if has_received_origin(src) {
-                require f.value = received_origin_value(src);
+            # [rfc4271:5.1.1] "Its value SHOULD NOT be changed by any other
+            # speaker." Receive side only, like the AS_PATH check below: the
+            # rule binds speakers that pass on a route someone else
+            # originated, and the tester ORIGINATES every route it generates
+            # (bgp_scenario_builder.ivy announces ORIGIN 0, replace_route
+            # ORIGIN 2). Applied to generation, the latch made the first
+            # generated ORIGIN permanent, so replace_route never fired after an
+            # announce (0 of 232 UPDATEs, run 2026-10-21_15-55-58).
+            # Approximation: the check is keyed per sending speaker, not per
+            # route, so it also rejects an IUT that originates two routes with
+            # different ORIGINs. Keying per route needs the NLRI, which handle
+            # does not receive.
+            if ~_generating {
+                if has_received_origin(src) {
+                    require f.value = received_origin_value(src);
+                };
             };
             ...
             path_attr_size(src) := path_attr_size(src) + 1 + 1 + 1 + 1;
             origin_present(src) := true;
-            received_origin_value(src) := f.value;
-            has_received_origin(src) := true;
+            if ~_generating {
+                received_origin_value(src) := f.value;
+                has_received_origin(src) := true;
+            };
             call enqueue_path_attr(src,f);
         }
     }
 }
 
-# [rfc4271:6.3:invalid_origin_attribute] If ORIGIN value > 2 (undefined per RFC §5.1.1: 0=IGP, 1=EGP, 2=INCOMPLETE), raise Invalid Origin Attribute subcode. Reachable on first-receipt path (has_received_origin(src) = false in around-block lines 268-270 conditional).
+# [rfc4271:6.3:invalid_origin_attribute] If ORIGIN value > 2 (undefined per RFC §5.1.1: 0=IGP, 1=EGP, 2=INCOMPLETE), raise Invalid Origin Attribute subcode. Reachable on the generate path and on the first-receipt path (the has_received_origin(src) check in the around block above runs only when ~_generating).
 after path_attr.origin.handle {
     if f.value > 2 {
         var sub : bgp_error_subcode.type_bgp_update_error_subcode;
@@ -470,7 +485,7 @@ object path_attr = {
             require ~f.partial;    # [rfc4271:5:partial]
             require open_message_recv(src) & open_message_recv(dst); # [rfc4271:5.1.6]
             ...
-            path_attr_size(src) := path_attr_size(src) + 2 +1 + 1 + 1 +  4;
+            path_attr_size(src) := path_attr_size(src) + 1 + 1 + 1;
             call enqueue_path_attr(src,f);
         }
     }

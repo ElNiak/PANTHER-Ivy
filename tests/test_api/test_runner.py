@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from ...api._shared import determine_verdict
 from ...api.runner import generate_test_commands, parse_test_output
 from ...api.types import TestRunResult
 
@@ -178,3 +179,34 @@ class TestParseTestOutputCutOffTester:
         result = parse_test_output("")
         assert result["verdict"] == "INCONCLUSIVE"
         assert result["details"] == "No test execution evidence found"
+
+    def test_inconclusive_details_are_the_verdicts_own(self):
+        # The runner adds no sentence of its own: whichever case the verdict
+        # names reaches the caller.
+        result = parse_test_output(self.CUT_OFF)
+        assert result["details"] == "; ".join(
+            determine_verdict(self.CUT_OFF, "")["details"]
+        )
+
+
+class TestParseTestOutputFailedGeneratorGuard:
+    """A tester stopped by its own generator guard is not graded against the IUT."""
+
+    STDOUT = (
+        'assumption_failed("bgp_speaker_test_generator_guard_probe.ivy: line 48")\n'
+        'assumption_failed("require ok;")\n'
+    )
+    STDERR = (
+        '"require ok;"\n'
+        "bgp_speaker_test_generator_guard_probe.ivy: line 48:"
+        " error: assumption failed\n"
+        "is_LineInFinalizeAction: 0\n"
+        "is_generating: 1\n"
+    )
+
+    def test_a_failed_generator_guard_is_inconclusive_and_says_so(self):
+        result = parse_test_output(self.STDOUT, self.STDERR)
+        assert result["passed"] is False
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert "generator guard failed" in result["details"]
+        assert "line 48" in result["details"]

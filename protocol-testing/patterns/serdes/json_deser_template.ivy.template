@@ -3,17 +3,20 @@
 # =============================================================================
 # Pattern:     json_deser_template
 # Source:      NEW -- no existing reference model; designed for text/JSON
-#              protocols such as Mark/MASFAD or HTTP-based protocols.
+#              protocols such as JSON-RPC or HTTP-based protocols.
 # Description: JSON deserializer using C++ state machine.
 #              Parses a JSON byte stream back into Ivy-typed values.
 #
 # Placeholders:
-#   {prot}   - protocol name, lowercase (e.g., "mark", "http", "masfad")
-#   {PROT}   - protocol name, UPPERCASE (e.g., "MARK", "HTTP", "MASFAD")
+#   {prot}   - protocol name, lowercase (e.g., "http", "jsonrpc", "mqtt")
+#   {PROT}   - protocol name, UPPERCASE (e.g., "HTTP", "JSONRPC", "MQTT")
+#
+# Author writes:
+#   (none)
 #
 # Cross-references:
-#   - Pair with: json_ser_template.ivy (serializer counterpart)
-#   - Used by:   shim_tcp_template.ivy or shim_udp_template.ivy
+#   - Pair with: json_ser_template.ivy.template (serializer counterpart)
+#   - Used by:   shim_tcp_template.ivy.template or shim_udp_template.ivy.template
 #                via `instance {prot}_packet_serdes : serdes(...)`
 #   - Requires:  ivy_binary_deser_128 base class (input is byte buffer
 #                containing ASCII/UTF-8 JSON)
@@ -25,19 +28,19 @@
 # =============================================================================
 
 # Declare the deserializer object (empty Ivy object; implementation is in C++)
-object {prot}_json_deser = {}
+object {prot}_deser = {}
 
 # C++ class forward declaration
 <<< member
 
-    class `{prot}_json_deser`;
+    class `{prot}_deser`;
 
 >>>
 
 # C++ implementation of the JSON deserializer
 <<< impl
 
-    class `{prot}_json_deser` : public ivy_binary_deser_128 {
+    class `{prot}_deser` : public ivy_binary_deser_128 {
         // State machine states
         enum {{prot}_js_init,
               {prot}_js_object,
@@ -104,7 +107,7 @@ object {prot}_json_deser = {}
         }
 
     public:
-        {prot}_json_deser(const std::vector<char> &inp_data)
+        {prot}_deser(const std::vector<char> &inp_data)
             : ivy_binary_deser_128(inp_data), state({prot}_js_init), depth(0) {
         }
 
@@ -129,7 +132,7 @@ object {prot}_json_deser = {}
             }
             break;
             default:
-                std::cerr << "{PROT}_json_deser: unexpected state in get()\n";
+                std::cerr << "{PROT}_deser (JSON): unexpected state in get()\n";
                 throw deser_err();
             }
         }
@@ -153,7 +156,7 @@ object {prot}_json_deser = {}
             if (current_key == "payload")  { state = {prot}_js_value; return 1; }
             if (current_key == "sequence") { state = {prot}_js_value; return 2; }
 
-            std::cerr << "{PROT}_json_deser: unknown key '" << current_key << "'\n";
+            std::cerr << "{PROT}_deser (JSON): unknown key '" << current_key << "'\n";
             throw deser_err();
         }
 
@@ -190,7 +193,7 @@ object {prot}_json_deser = {}
             state = {prot}_js_object;
         }
 
-        ~{prot}_json_deser() {}
+        ~{prot}_deser() {}
     };
 
 >>>

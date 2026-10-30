@@ -2,143 +2,246 @@
 
 # BGP scenario builder — deterministic message construction for Z3 [rfc4271:4.3]
 #
-# Z3 picks a scenario from a finite enum (update_scenario -> bv[3]); this
-# module constructs the full message deterministically. Eliminates per-test
-# solver hints for array-based constraints (NLRI, AS_PATH segments).
+# ONE EXPORTABLE GENERATOR PER SCENARIO. Each generate_update_<scenario> action
+# constructs its UPDATE deterministically; a test exports exactly the generators
+# it wants Z3 to choose among, so the scenario is chosen by WHICH ACTION the
+# generator picks, never by a parameter.
 #
-# Soundness:
-# - The builder calls the original handle actions (origin/as_path/next_hop),
+# Why not one generate_update(src, dst, scen) that branches on `scen`: Ivy builds
+# an exported action's solver query from its WHOLE body, nested before-mixin
+# requires included. With six scenario branches in one body that query was about
+# 2,700 lines of SMT with 389 foralls over bgp_id, and its first satisfiable call
+# never returned in 360 s (bgp_speaker_test_update_malformed, 2026-10-21;
+# bgp_speaker_test_update, 2026-10-08). Pinning `scen` with a require in the
+# test did not help, because pinning constrains the branches without removing
+# them. Separate actions remove them: each query covers one scenario's body.
+#
+# Soundness (unchanged by the split):
+# - The builders call the original handle actions (origin/as_path/next_hop),
 #   so their around blocks fire and populate path_attr_size + queued_path_attr.
-# - The builder calls bgp_update_message_event, so its around block fires
-#   and triggers all monitors and serialization.
+# - Every generator ends by calling bgp_update_message_event, so its around
+#   block fires and triggers all monitors and serialization.
 # - Receive-side validation in bgp_update_message.ivy is preserved by the
 #   `if ~_generating` guard added in Task 2.
+#
+# The FSM preconditions are written INLINE at the top of each generator rather
+# than in a shared helper, so they stay plain requires over the formals in each
+# generator's own query.
 
-include bgp_scenario
+# ── Shared, require-free helpers ───────────────────────────────
 
-# ── UPDATE Builder ──────────────────────────────────────────────
-
-action generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario)
-
-implement generate_update {
-    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
-    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
-    require open_message_recv(src) & open_message_recv(dst);
-    require src = bgp_ivy_instance_b.bgpid;
-    require dst = bgp_impl_instance.bgpid;
-
-    # Reset attr-present flags and queued state so handles see a clean slate
+# Reset attr-present flags and queued state so handles see a clean slate.
+action _update_reset(src:bgp_id) = {
     origin_present(src) := false;
     as_path_present(src) := false;
     next_hop_present(src) := false;
     queued_path_attr(src) := path_attr.arr.empty;
     num_queued_path_attr(src) := 0;
     path_attr_size(src) := 0;
+}
 
-    if scen = announce_single {
-        call _build_announce_single(src, dst);
-    };
-    if scen = announce_multihop {
-        call _build_announce_multihop(src, dst);
-    };
-    if scen = replace_route {
-        call _build_replace_route(src, dst);
-    };
-    # withdraw_single needs no path-attribute handles — per [rfc4271:4.3]:
-    # "An UPDATE message might advertise only routes that are to be
-    # withdrawn from service, in which case the message will not include
-    # path attributes or Network Layer Reachability Information."
-    # Reset above already cleared path_attr state; nothing more to queue.
-
-    # Construct the UPDATE message from the populated state
-    var msg : bgp_update_message;
+# The UPDATE every scenario starts from: no withdrawn routes, the path
+# attributes the handles queued for src, and no NLRI. Call it AFTER the
+# handles, because it reads path_attr_size(src) and queued_path_attr(src).
+action _update_base(src:bgp_id) returns (msg:bgp_update_message) = {
     msg.withdraw_routes_len := 0;
     msg.withdraw_routes := withdraw_route.arr.empty;
     msg.total_path_attr_len := path_attr_size(src);
     msg.path_attrs := queued_path_attr(src);
     msg.network_layer_reach_infos.len := 0;
     msg.network_layer_reach_infos.route_prefix := stream_data.empty;
+}
 
-    if scen = announce_single {
-        # NLRI=192.168.1.0/24 [rfc4271:4.3]
-        msg.network_layer_reach_infos.len := 24;
-        var route_bytes : stream_data;
-        route_bytes := stream_data.empty;
-        route_bytes := route_bytes.append(192);
-        route_bytes := route_bytes.append(168);
-        route_bytes := route_bytes.append(1);
-        msg.network_layer_reach_infos.route_prefix := route_bytes;
-    };
-    if scen = announce_multihop {
-        # NLRI=10.0.0.0/24 — distinct prefix from announce_single so FRR's
-        # RIB has a separate entry per scenario. [rfc4271:4.3]
-        msg.network_layer_reach_infos.len := 24;
-        var mh_bytes : stream_data;
-        mh_bytes := stream_data.empty;
-        mh_bytes := mh_bytes.append(10);
-        mh_bytes := mh_bytes.append(0);
-        mh_bytes := mh_bytes.append(0);
-        msg.network_layer_reach_infos.route_prefix := mh_bytes;
-    };
-    if scen = withdraw_single {
-        # Withdraw 192.168.1.0/24 [rfc4271:4.3]
-        # Wire encoding per §4.3: <length=24 bits, prefix=[192,168,1]>
-        # = 1 octet length + 3 octets prefix = 4 octets total.
-        # "Withdrawn Routes Length ... indicates the total length of the
-        # Withdrawn Routes field in octets." So wr_len_field = 4.
-        var wr : withdraw_route;
-        wr.len := 24;
-        var wr_bytes : stream_data;
-        wr_bytes := stream_data.empty;
-        wr_bytes := wr_bytes.append(192);
-        wr_bytes := wr_bytes.append(168);
-        wr_bytes := wr_bytes.append(1);
-        wr.route_prefix := wr_bytes;
-        var wr_arr : withdraw_route.arr;
-        wr_arr := withdraw_route.arr.empty;
-        wr_arr := wr_arr.append(wr);
-        msg.withdraw_routes := wr_arr;
-        msg.withdraw_routes_len := 4;
-        # NLRI stays empty (already set above) — withdraw-only message.
-    };
-    if scen = malformed_attr_list {
-        # [rfc4271:6.3] "If the Withdrawn Routes Length or Total Attribute Length is
-        # too large (i.e., if Withdrawn Routes Length + Total Attribute Length + 23
-        # exceeds the message Length), then the Error Subcode MUST be set to
-        # Malformed Attribute List."
-        #
-        # Declare 100 octets of withdrawn routes while emitting none. The arrays keep
-        # the defaults set above (withdraw_routes empty, path_attrs empty, NLRI len 0),
-        # so bgp_ser_update.ivy writes the declared 2-octet value from the struct at :84
-        # and then takes the empty-array close_list fast path at :450-452 — no prefix
-        # bytes are emitted and the serializer state machine stays in sync.
-        #
-        # The receiving speaker must then find 100 + 0 + 23 > the message Length and
-        # answer NOTIFICATION(update_mess_error, malformed_attribute_list).
-        #
-        # The Length itself is lowered by the test's own before-clause on
-        # bgp_update_message_event; ivy_bgp_speaker_behavior.ivy:169 would otherwise
-        # derive a self-consistent 123 from this very field.
-        msg.withdraw_routes_len := 100;
-    };
-    if scen = replace_route {
-        # Same NLRI=192.168.1.0/24 as announce_single, but with differing
-        # path attributes (ORIGIN=INCOMPLETE instead of IGP) to exercise
-        # implicit-withdraw / route-replace semantics [rfc4271:9.1.2]:
-        # "If the route is learned from an external peer, the local BGP
-        # speaker MUST replace the NEXT_HOP attribute and the MED attribute
-        # of the existing route with the values of the corresponding
-        # attributes of the newly received route..."
-        msg.network_layer_reach_infos.len := 24;
-        var rr_bytes : stream_data;
-        rr_bytes := stream_data.empty;
-        rr_bytes := rr_bytes.append(192);
-        rr_bytes := rr_bytes.append(168);
-        rr_bytes := rr_bytes.append(1);
-        msg.network_layer_reach_infos.route_prefix := rr_bytes;
-    };
+# ── announce_single ────────────────────────────────────────────
+
+action generate_update_announce_single(src:bgp_id, dst:bgp_id)
+
+implement generate_update_announce_single {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    call _update_reset(src);
+    call _build_announce_single(src, dst);
+    var msg := _update_base(src);
+    # NLRI=192.168.1.0/24 [rfc4271:4.3]
+    msg.network_layer_reach_infos.len := 24;
+    var route_bytes : stream_data;
+    route_bytes := stream_data.empty;
+    route_bytes := route_bytes.append(192);
+    route_bytes := route_bytes.append(168);
+    route_bytes := route_bytes.append(1);
+    msg.network_layer_reach_infos.route_prefix := route_bytes;
 
     # Fire the original event — around block validates and after block tracks
+    call bgp_update_message_event(src, dst, msg);
+}
+
+# ── announce_multihop ──────────────────────────────────────────
+
+action generate_update_announce_multihop(src:bgp_id, dst:bgp_id)
+
+implement generate_update_announce_multihop {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    call _update_reset(src);
+    call _build_announce_multihop(src, dst);
+    var msg := _update_base(src);
+    # NLRI=10.0.0.0/24 — distinct prefix from announce_single so FRR's
+    # RIB has a separate entry per scenario. [rfc4271:4.3]
+    msg.network_layer_reach_infos.len := 24;
+    var mh_bytes : stream_data;
+    mh_bytes := stream_data.empty;
+    mh_bytes := mh_bytes.append(10);
+    mh_bytes := mh_bytes.append(0);
+    mh_bytes := mh_bytes.append(0);
+    msg.network_layer_reach_infos.route_prefix := mh_bytes;
+
+    call bgp_update_message_event(src, dst, msg);
+}
+
+# ── withdraw_single ────────────────────────────────────────────
+
+action generate_update_withdraw_single(src:bgp_id, dst:bgp_id)
+
+implement generate_update_withdraw_single {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    # No path-attribute handles — per [rfc4271:4.3]:
+    # "An UPDATE message might advertise only routes that are to be
+    # withdrawn from service, in which case the message will not include
+    # path attributes or Network Layer Reachability Information."
+    # The reset clears path_attr state; nothing more to queue.
+    call _update_reset(src);
+    var msg := _update_base(src);
+    # Withdraw 192.168.1.0/24 [rfc4271:4.3]
+    # Wire encoding per §4.3: <length=24 bits, prefix=[192,168,1]>
+    # = 1 octet length + 3 octets prefix = 4 octets total.
+    # "Withdrawn Routes Length ... indicates the total length of the
+    # Withdrawn Routes field in octets." So wr_len_field = 4.
+    var wr : withdraw_route;
+    wr.len := 24;
+    var wr_bytes : stream_data;
+    wr_bytes := stream_data.empty;
+    wr_bytes := wr_bytes.append(192);
+    wr_bytes := wr_bytes.append(168);
+    wr_bytes := wr_bytes.append(1);
+    wr.route_prefix := wr_bytes;
+    var wr_arr : withdraw_route.arr;
+    wr_arr := withdraw_route.arr.empty;
+    wr_arr := wr_arr.append(wr);
+    msg.withdraw_routes := wr_arr;
+    msg.withdraw_routes_len := 4;
+    # NLRI stays empty (from _update_base) — withdraw-only message.
+
+    call bgp_update_message_event(src, dst, msg);
+}
+
+# ── replace_route ──────────────────────────────────────────────
+
+action generate_update_replace_route(src:bgp_id, dst:bgp_id)
+
+implement generate_update_replace_route {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    call _update_reset(src);
+    call _build_replace_route(src, dst);
+    var msg := _update_base(src);
+    # Same NLRI=192.168.1.0/24 as announce_single, but with differing
+    # path attributes (ORIGIN=INCOMPLETE instead of IGP) to exercise
+    # implicit-withdraw / route-replace semantics [rfc4271:9:implicit_withdraw]:
+    # "If the UPDATE message contains a feasible route, the Adj-RIB-In will
+    # be updated with this route as follows: if the NLRI of the new route is
+    # identical to the one the route currently has stored in the Adj-RIB-In,
+    # then the new route SHALL replace the older route in the Adj-RIB-In,
+    # thus implicitly withdrawing the older route from service."
+    msg.network_layer_reach_infos.len := 24;
+    var rr_bytes : stream_data;
+    rr_bytes := stream_data.empty;
+    rr_bytes := rr_bytes.append(192);
+    rr_bytes := rr_bytes.append(168);
+    rr_bytes := rr_bytes.append(1);
+    msg.network_layer_reach_infos.route_prefix := rr_bytes;
+
+    call bgp_update_message_event(src, dst, msg);
+}
+
+# ── empty ──────────────────────────────────────────────────────
+#
+# The `empty_update` value of the former scenario enum, which had no builder
+# branch: no withdrawn routes, no path attributes, no NLRI. Kept as its own
+# generator because bgp_speaker_test_update.ivy, which pinned no scenario,
+# could generate it.
+
+action generate_update_empty(src:bgp_id, dst:bgp_id)
+
+implement generate_update_empty {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    call _update_reset(src);
+    var msg := _update_base(src);
+
+    call bgp_update_message_event(src, dst, msg);
+}
+
+# ── malformed_attr_list (RFC-INVALID) ──────────────────────────
+#
+# The only RFC-invalid generator here. Export it ONLY from
+# bgp_speaker_test_update_malformed.ivy: it provokes
+# NOTIFICATION(update_mess_error, malformed_attribute_list), which any test
+# without that entry in acceptable_error aborts on at receive.
+
+action generate_update_malformed_attr_list(src:bgp_id, dst:bgp_id)
+
+implement generate_update_malformed_attr_list {
+    # FSM preconditions — the only thing Z3 must solve [rfc4271:8.2.2:established]
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established;
+    require open_message_recv(src) & open_message_recv(dst);
+    require src = bgp_ivy_instance_b.bgpid;
+    require dst = bgp_impl_instance.bgpid;
+
+    call _update_reset(src);
+    var msg := _update_base(src);
+    # [rfc4271:6.3] "If the Withdrawn Routes Length or Total Attribute Length is
+    # too large (i.e., if Withdrawn Routes Length + Total Attribute Length + 23
+    # exceeds the message Length), then the Error Subcode MUST be set to
+    # Malformed Attribute List."
+    #
+    # Declare 100 octets of withdrawn routes while emitting none. The arrays keep
+    # the _update_base defaults (withdraw_routes empty, path_attrs empty, NLRI len 0),
+    # so bgp_ser_update.ivy writes the declared 2-octet value from the struct at :84
+    # and then takes the empty-array close_list fast path at :470-471 — no prefix
+    # bytes are emitted and the serializer state machine stays in sync. With NLRI
+    # len 0 bgp_s_net_info writes no NLRI Length octet, so the frame is
+    # 19 + 2 + 0 + 2 + 0 = 23 octets.
+    #
+    # The receiving speaker must then find 100 + 0 + 23 > the message Length and
+    # answer NOTIFICATION(update_mess_error, malformed_attribute_list).
+    #
+    # The Length itself is lowered by the test's own before-clause on
+    # bgp_update_message_event; the header_length formula in
+    # ivy_bgp_speaker_behavior.ivy's before bgp_update_message_event would
+    # otherwise derive a self-consistent 123 from this very field.
+    msg.withdraw_routes_len := 100;
+
     call bgp_update_message_event(src, dst, msg);
 }
 
@@ -226,11 +329,13 @@ implement _build_announce_multihop {
 # Re-advertises the same NLRI as announce_single (192.168.1.0/24) but with a
 # different ORIGIN attribute (INCOMPLETE=2 instead of IGP=0). Exercises
 # implicit-withdraw / route-replace semantics in the IUT's Adj-RIB-In
-# per [rfc4271:9.1.2]: "If the route is learned from an external peer,
-# the local BGP speaker MUST replace the NEXT_HOP attribute and the MED
-# attribute of the existing route with the values of the corresponding
-# attributes of the newly received route..." Same AS_PATH and NEXT_HOP
-# keep the diff focused on ORIGIN semantics.
+# per [rfc4271:9:implicit_withdraw]: "If the UPDATE message contains a
+# feasible route, the Adj-RIB-In will be updated with this route as follows:
+# if the NLRI of the new route is identical to the one the route currently
+# has stored in the Adj-RIB-In, then the new route SHALL replace the older
+# route in the Adj-RIB-In, thus implicitly withdrawing the older route from
+# service." Same AS_PATH and NEXT_HOP keep the diff focused on ORIGIN
+# semantics.
 
 action _build_replace_route(src:bgp_id, dst:bgp_id)
 

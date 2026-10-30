@@ -127,7 +127,8 @@ def parse_test_output(stdout: str, stderr: str = "") -> Dict:
     elif internal_verdict == VERDICT_INCONCLUSIVE:
         verdict = "INCONCLUSIVE"
         passed = False
-        details = "Protocol activity but no test_completed: the IUT was not tested"
+        # The details name why the run did not test the IUT.
+        details = "; ".join(result["details"])
     else:
         verdict = "INCONCLUSIVE"
         passed = False

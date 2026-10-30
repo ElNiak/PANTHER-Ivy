@@ -16,7 +16,7 @@
 # format instead. The shape is fault injection plus a receive-side oracle:
 #
 #   1. Establish the session (OPEN + KEEPALIVE), then emit a malformed UPDATE
-#      via the `malformed_attr_list` scenario: Withdrawn Routes Length = 100
+#      via generate_update_malformed_attr_list: Withdrawn Routes Length = 100
 #      declared, zero withdrawn-route octets emitted, message Length lowered
 #      below the declared sum.
 #   2. The IUT must answer NOTIFICATION(update_mess_error,
@@ -66,8 +66,16 @@ after init {
     acceptable_update_suberror(bgp_update_error_subcode.malformed_attribute_list) := true;
 }
 
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns clear it, so an OPEN after a
+# reconnect stays allowed.
 before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
     if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
     }
 }
 
@@ -87,9 +95,10 @@ before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
     }
 }
 
-before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
+# The scenario is fixed by exporting only its generator (see the export list
+# below); there is no scenario parameter to pin.
+before generate_update_malformed_attr_list(src:bgp_id, dst:bgp_id) {
     if _generating {
-        require scen = malformed_attr_list;
         # [rfc4271:8.2.2] FRR must reach Established (receives Ivy's KEEPALIVE)
         # before UPDATE; otherwise rejects with FSM Error 5/2.
         require keepalive_sent;
@@ -98,8 +107,9 @@ before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
 
 # Lower the declared message Length below the sum the scenario declares.
 #
-# bgp_scenario_builder.ivy sets withdraw_routes_len := 100 for this scenario,
-# from which ivy_bgp_speaker_behavior.ivy:169 derives a SELF-CONSISTENT
+# bgp_scenario_builder.ivy's generate_update_malformed_attr_list sets
+# withdraw_routes_len := 100,
+# from which ivy_bgp_speaker_behavior.ivy:192 derives a SELF-CONSISTENT
 # header_length of 123 (19+2+100+2+0). Left alone that satisfies [rfc4271:6.3]
 # (100 + 0 + 23 = 123, not greater), so the Length must come back down.
 #
@@ -108,14 +118,19 @@ before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
 # which prepends -- reverse plus prepend restores declaration order, and this
 # file includes ivy_bgp_speaker_behavior above.
 #
-# 24 rather than 23: bgp_ser_update.ivy:233-240 emits the NLRI Length octet
-# unconditionally, while ivy_bgp_speaker_behavior.ivy:170-172 only budgets for
-# NLRI when len > 0, so the real frame is one octet longer than the formula.
-# Confirm against the serializer trace before trusting either value; the
-# [rfc4271:6.3] trigger fires for both (100 + 0 + 23 = 123 > 24).
+# 23 is the real frame: 19 (header) + 2 (Withdrawn Routes Length, declaring
+# 100) + 0 (no withdrawn-route octets) + 2 (Total Path Attribute Length = 0)
+# + 0 (no NLRI). bgp_ser_update.ivy's bgp_s_net_info writes the NLRI Length
+# octet only when NLRI len > 0, as [rfc4271:4.3] encodes absent NLRI as zero
+# octets: "The length, in octets, of the Network Layer Reachability
+# Information is not encoded explicitly, but can be calculated as: UPDATE
+# message Length - 23 - Total Path Attributes Length - Withdrawn Routes
+# Length". So Length = 23 matches the octets on the wire, and the only lie in
+# this frame is the declared Withdrawn Routes Length. The [rfc4271:6.3] trigger
+# holds: 100 + 0 + 23 = 123 > 23.
 before bgp_update_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_update_message){
     if _generating {
-        header_length := 24;
+        header_length := 23;
     }
 }
 
@@ -129,7 +144,7 @@ after bgp_keepalive_message_event {
     }
 }
 
-after generate_update {
+after generate_update_malformed_attr_list {
     if _generating {
         update_sent := true;
     }
@@ -138,7 +153,7 @@ after generate_update {
 export bgp_open_message_event
 export bgp_keepalive_message_event
 export bgp_notification_message_event
-export generate_update
+export generate_update_malformed_attr_list
 
 # Deliberately NOT exported: path_attr.origin/as_path/next_hop.handle. Queuing a
 # path attribute would make path_attr_size(src) non-zero and invalidate the

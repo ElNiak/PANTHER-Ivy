@@ -41,8 +41,16 @@ after init {
     acceptable_error(bgp_error_code.hold_timer_expire) := true; # [rfc4271:6.5]
 }
 
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns (ManualStop included) clear it, so
+# an OPEN after a reconnect stays allowed.
 before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
     if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
     }
 }
 

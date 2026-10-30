@@ -301,9 +301,11 @@ action collision_resolved(a:bgp_id, b:bgp_id, inst:conn_inst, local_lost:bool) =
     # bgp_shims/bgp_shim.ivy:38,41 implies the other. `:= true` is correct under
     # both -- it is the very relation whose truth made the derivation pick
     # `incoming`. The `incoming := false` reset sticks under one order and is
-    # overwritten back to true under the other, which is never worse than not
-    # writing it: that is the documented two-OPENs-per-direction bound at
-    # bgp_open_message.ivy:168-173.
+    # overwritten back to true under the other. Where it sticks, the OPEN guard
+    # in bgp_open_message.ivy bounds nothing in that orientation -- each further
+    # OPEN derives `incoming` again; see the note above that guard, which states
+    # both cases. Whether to keep `incoming` latched here instead is an open
+    # modelling question (A3(c), question ticket t-d256db069b8b).
     open_conn_recv(b, a, conn_inst.existing) := true;
     open_conn_recv(b, a, conn_inst.incoming) := false;
     # [rfc4271:6.8] "Closing the BGP connection (that results from the collision

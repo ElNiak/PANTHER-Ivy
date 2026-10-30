@@ -10,15 +10,17 @@
 #
 # Placeholders:
 #   {prot}             - protocol name, lowercase (e.g., "bgp", "quic")
-#   {PROT}             - protocol name, UPPERCASE
 #   {id_type}          - identifier type for endpoints (e.g., "bgp_id", "cid")
 #   {variant_name}     - top-level message name (e.g., "header_message")
 #   {msg_type_enum}    - enum for message types (e.g., "bgp_message_type")
 #   {ivy_instance}     - Ivy-side instance name (e.g., "bgp_ivy_instance")
 #   {impl_instance}    - impl-side instance name (e.g., "bgp_impl_instance")
 #
+# Author writes:
+#   (none)
+#
 # Cross-references:
-#   - Constrains:  variant_frame_template.ivy events
+#   - Constrains:  variant_frame_template.ivy.template events
 #   - Included by: test files (e.g., {prot}_test_*.ivy)
 #   - Depends on:  shim file for helper actions and state variables
 #

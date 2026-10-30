@@ -211,7 +211,11 @@ WORKDIR /opt/panther_ivy/
 # Copy application files (order: stable first, volatile last)
 ADD setup.py build_submodules.py pyproject.toml /opt/panther_ivy/
 ADD patches /opt/panther_ivy/patches/
-ADD submodules /opt/panther_ivy/submodules/
+# Copy only the submodules this stage builds (build_submodules.py --skip-z3);
+# the z3-builder stage copies z3.
+ADD submodules/picotls /opt/panther_ivy/submodules/picotls/
+ADD submodules/aiger /opt/panther_ivy/submodules/aiger/
+ADD submodules/abc /opt/panther_ivy/submodules/abc/
 ADD ivy /opt/panther_ivy/ivy/
 ADD lib /opt/panther_ivy/lib/
 

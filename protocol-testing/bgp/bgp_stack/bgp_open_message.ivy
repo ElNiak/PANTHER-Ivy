@@ -165,10 +165,26 @@ around bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message
     # true it picks `incoming` and both reduce to `~incoming`. No specification
     # changes -- only solver reachability.
     #
-    # Bound admitted: with the teardown resets in bgp_fsm.ivy, TWO OPENs per
-    # direction per live pair -- `existing` then `incoming`, which is exactly the
-    # collision case [rfc4271:6.8] -- and a third in one orientation still
-    # aborts. Do not read the tag as stronger than that.
+    # What this guard admits -- weaker than it looks. It refuses an OPEN only
+    # while BOTH cells of the orientation are set. bgp_fsm.ivy's
+    # collision_resolved clears the `incoming` cell (`open_conn_recv(b, a,
+    # conn_inst.incoming) := false`) on every collision it resolves, and whether
+    # that reset survives depends on the mixin order between the setter after
+    # the `...` below and bgp_fsm.ivy's `after bgp_open_message_event` -- which
+    # is undecided from source (the note on `arriving_inst` above versus the
+    # include order at bgp_shims/bgp_shim.ivy:38,41; research ticket
+    # t-9d7bb9e179b2):
+    #   - if the reset sticks, NO count bound holds: each further OPEN in one
+    #     orientation derives `incoming` again, passes this guard, and resolves
+    #     another collision. Run outputs/ivy-iut-e647e1d6/2026-10-21_13-01-28
+    #     (stdout.log:9-24, four tester OPENs) is consistent with this case.
+    #   - if the setter overwrites it, the bound is two OPENs per direction per
+    #     live pair -- `existing` then `incoming`, the collision case
+    #     [rfc4271:6.8] -- and a third in one orientation aborts.
+    # So this line does NOT enforce one OPEN per connection. On the send side
+    # each speaker test except bgp_speaker_test_collision.ivy enforces it with
+    # `require ~open_conn_recv(src, dst, conn_inst.existing)` in its own OPEN
+    # generate guard. The tag claims only the weak bound stated here.
     require ~(open_conn_recv(src, dst, conn_inst.existing)
             & open_conn_recv(src, dst, conn_inst.incoming)); # [rfc4271:4.2]
     require bgp_message.hold_time = 0 | bgp_message.hold_time >= 3; # [rfc4271:4.2.2]

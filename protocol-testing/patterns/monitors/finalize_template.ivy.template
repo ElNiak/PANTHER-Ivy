@@ -9,13 +9,17 @@
 #              check protocol violation flags, validate state invariants).
 #
 # Placeholders:
-#   {prot}   - protocol name, lowercase (e.g., "bgp", "quic", "ping")
-#   {PROT}   - protocol name, UPPERCASE
+#   {prot}           - protocol name, lowercase (e.g., "bgp", "quic", "ping")
+#   {id_type}        - identifier type for endpoints (e.g., "bgp_id", "cid")
+#   {variant_name}   - top-level message name (e.g., "header_message")
+#
+# Author writes:
+#   (none)
 #
 # Cross-references:
 #   - Used in:   test files ({prot}_test_*.ivy)
 #   - Depends on: shim and behavior files for state variables
-#   - Complements: export_weight_template.ivy (same test file)
+#   - Complements: export_weight_template.ivy.template (same test file)
 #
 # Decision points:
 #   1. What to assert at test end (data received? connection closed? error seen?)

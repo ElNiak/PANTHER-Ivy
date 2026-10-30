@@ -10,17 +10,16 @@
 #
 # Placeholders:
 #   {prot}       - protocol name, lowercase (e.g., "ping", "coap")
-#   {PROT}       - protocol name, UPPERCASE
-#   {net_module} - network module name (e.g., "minip_net", "coap_net")
-#   {msg_type}   - message/packet type (e.g., "ping_packet", "coap_message")
-#   {pkt_type}   - datagram array type (e.g., "pingd", "coapd")
+#
+# Author writes:
+#   socket_endpoint  - action (host:endpoint_id, s:net.socket) returns (ip.endpoint):
+#                      the local endpoint of a socket
 #
 # Cross-references:
-#   - Used by:    shim_udp_template.ivy (behavior called from recv handler)
+#   - Used by:    shim_udp_template.ivy.template (behavior called from recv handler)
 #   - Depends on: serdes instance for deserialization in behavior
-#   - Instantiated in: {prot}_server.ivy, {prot}_client.ivy
-#     e.g., `instance server : {prot}_endpoint.server_ep(server_addr, server_port)`
-#     e.g., `instance client : {prot}_endpoint.client_ep(client_addr, client_port)`
+#   - Declares: the server and client instances, with their address and port
+#     parameters (loopback defaults)
 #
 # Decision points:
 #   1. Role differences: what each role does differently in behavior()
@@ -35,6 +34,13 @@
 object endpoint_id = {
     type this = {client, server}
 }
+
+# --- Role parameters ---
+# TODO: set the addresses and ports of your test environment
+parameter server_addr : ip.addr = 0x7f000001
+parameter server_port : ip.port = 4443
+parameter client_addr : ip.addr = 0x7f000001
+parameter client_port : ip.port = 4987
 
 # --- Endpoint address resolution ---
 # Maps an endpoint_id to its network address.
@@ -66,8 +72,7 @@ object {prot}_endpoint = {
     module client_ep(address:ip.addr, port:ip.port) = {
         variant this of {prot}_endpoint = struct { }
 
-        individual ep     : ip.endpoint
-        individual tls_id : tls_api.id
+        individual ep : ip.endpoint
 
         after init {
             ep.protocol := ip.udp;  # TODO: change for TCP protocols
@@ -84,13 +89,9 @@ object {prot}_endpoint = {
             ep := e;
         }
 
-        action set_tls_id(e:tls_api.id) = {
-            tls_id := e;
-        }
-
         # Client behavior: called when this endpoint receives a packet.
         # Typically receives responses and triggers response events.
-        action behavior(host:endpoint_id, s:{net_module}.socket, src:ip.endpoint, pkts:{pkt_type}.arr) = {
+        action behavior(host:endpoint_id, s:net.socket, src:ip.endpoint, pkts:{prot}d.arr) = {
             var dst := socket_endpoint(host, s);
             var idx := pkts.begin;
             while idx < pkts.end {
@@ -122,8 +123,7 @@ object {prot}_endpoint = {
     module server_ep(address:ip.addr, port:ip.port) = {
         variant this of {prot}_endpoint = struct { }
 
-        individual ep     : ip.endpoint
-        individual tls_id : tls_api.id
+        individual ep : ip.endpoint
 
         after init {
             ep.protocol := ip.udp;  # TODO: change for TCP protocols
@@ -140,13 +140,9 @@ object {prot}_endpoint = {
             ep := e;
         }
 
-        action set_tls_id(e:tls_api.id) = {
-            tls_id := e;
-        }
-
         # Server behavior: called when this endpoint receives a packet.
         # Typically receives requests and triggers request events.
-        action behavior(host:endpoint_id, s:{net_module}.socket, src:ip.endpoint, pkts:{pkt_type}.arr) = {
+        action behavior(host:endpoint_id, s:net.socket, src:ip.endpoint, pkts:{prot}d.arr) = {
             var dst := socket_endpoint(host, s);
             var idx := pkts.begin;
             # TODO: handle first-contact initialization if needed
@@ -178,3 +174,8 @@ object {prot}_endpoint = {
         # import action show_set_client_ep(s:ip.endpoint)
     }
 }
+
+
+# --- Role instances ---
+instance server : {prot}_endpoint.server_ep(server_addr, server_port)
+instance client : {prot}_endpoint.client_ep(client_addr, client_port)

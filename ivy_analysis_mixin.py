@@ -1,7 +1,17 @@
+import json
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._shared import determine_verdict
+
+# compile/cmd-N-status.txt: the exit code of compile command N, written by the
+# Docker Compose entrypoint.
+_COMMAND_STATUS_FILE = re.compile(r"cmd-(\d+)-status\.txt")
+
+# Phase folders written only after the compile ends; any file in one shows the
+# compile finished.
+_PHASES_AFTER_COMPILE = ("post-compile", "runtime")
 
 
 class IvyAnalysisMixin:
@@ -35,8 +45,18 @@ class IvyAnalysisMixin:
         all_failures = []
         seen_failures = set()
 
+        own_name = getattr(self, "service_name", None)
         for service_name, outputs in service_outputs.items():
-            service_result = self._analyze_service_outputs(service_name, outputs)
+            # Only the tester's own compile files are read; every other row is
+            # graded from its output alone.
+            log_folder = (
+                self._service_log_folder(collected_outputs, service_name)
+                if service_name == own_name
+                else None
+            )
+            service_result = self._analyze_service_outputs(
+                service_name, outputs, log_folder
+            )
             detailed_results[service_name] = service_result
 
             verdict = service_result.get("verdict", "UNKNOWN")
@@ -198,12 +218,9 @@ class IvyAnalysisMixin:
         Returns:
             File content or None
         """
-        if isinstance(env_data, dict):
-            file_path = list(env_data.values())[0] if env_data else None
-        else:
-            file_path = env_data
+        file_path = self._output_path(env_data)
 
-        if file_path and isinstance(file_path, str):
+        if file_path:
             try:
                 with open(file_path, "r") as f:
                     return f.read()
@@ -212,8 +229,203 @@ class IvyAnalysisMixin:
 
         return None
 
+    def _output_path(self, env_data: Any) -> Optional[str]:
+        """Return an output's file path.
+
+        Args:
+            env_data: A path, or {environment: path} as collected live.
+
+        Returns:
+            The path, or None when there is none.
+        """
+        if isinstance(env_data, dict):
+            file_path = list(env_data.values())[0] if env_data else None
+        else:
+            file_path = env_data
+        return file_path if file_path and isinstance(file_path, str) else None
+
+    def _service_log_folder(
+        self, collected_outputs: Dict[str, Any], service_name: str
+    ) -> Optional[str]:
+        """Return a service's log folder: the folder holding its stdout file.
+
+        Args:
+            collected_outputs: Raw collected outputs
+            service_name: Name of the service
+
+        Returns:
+            The folder, or None when no stdout path is collected for the service.
+        """
+        for output_key, env_data in collected_outputs.items():
+            name, output_type = self._parse_output_key(output_key)
+            if name == service_name and output_type == "stdout":
+                file_path = self._output_path(env_data)
+                if file_path:
+                    return os.path.dirname(file_path)
+        return None
+
+    def _read_small_file(self, path: str) -> Optional[str]:
+        """Read a status file; a missing one is not an error.
+
+        Args:
+            path: File path
+
+        Returns:
+            The content, or None when the file is missing or unreadable.
+        """
+        try:
+            with open(path, "r") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            self.logger.warning(f"Failed to read {path}: {e}")
+            return None
+
+    def _read_compile_evidence(self, log_folder: str) -> Optional[Dict[str, Any]]:
+        """Read how far a tester's compile got from its compile/ status files.
+
+        compilation_status.txt is written right after the Ivy compile;
+        cmd-N-status.txt holds compile command N's exit code. A failing command
+        stops the script before compilation_status.txt is written. Some runs
+        keep no status file for the last compile command although the compile
+        finished; a later phase folder holding files shows that it did.
+
+        Args:
+            log_folder: The tester's log folder
+
+        Returns:
+            None when the folder holds no status file. Otherwise a dict whose
+            "state" is "compiled"; "failed", with "command" and "exit_code" (or
+            "status", the status file's text); or "unfinished", with "command",
+            the last command that exited.
+        """
+        compile_dir = os.path.join(log_folder, "compile")
+        status_text = self._read_small_file(
+            os.path.join(compile_dir, "compilation_status.txt")
+        )
+        if status_text is not None and "compilation succeeded" in status_text.lower():
+            return {"state": "compiled"}
+
+        commands = []
+        try:
+            names = os.listdir(compile_dir)
+        except FileNotFoundError:
+            names = []
+        for name in names:
+            match = _COMMAND_STATUS_FILE.fullmatch(name)
+            if match:
+                code = self._read_small_file(os.path.join(compile_dir, name))
+                if code is not None:
+                    commands.append((int(match.group(1)), code.strip()))
+        commands.sort()
+
+        for number, code in commands:
+            if code != "0":
+                return {"state": "failed", "command": number, "exit_code": code}
+        if status_text is not None and status_text.strip():
+            return {"state": "failed", "status": status_text.strip()}
+        if commands:
+            if self._later_phase_began(log_folder):
+                return {"state": "compiled"}
+            return {"state": "unfinished", "command": commands[-1][0]}
+        return None
+
+    def _later_phase_began(self, log_folder: str) -> bool:
+        """Say whether a phase after the compile left any file.
+
+        Args:
+            log_folder: The tester's log folder
+
+        Returns:
+            True when post-compile/ or runtime/ holds at least one entry.
+        """
+        for phase in _PHASES_AFTER_COMPILE:
+            try:
+                if os.listdir(os.path.join(log_folder, phase)):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def _read_running_when_graded(
+        self, log_folder: Optional[str], service_name: str
+    ) -> Optional[bool]:
+        """Read whether a service's container was running when it was graded.
+
+        <service>_inspect.json holds docker inspect's list of one object and is
+        rewritten in each collection round, so at grading time it holds the
+        last round's state. Running is read, not Status: a restarting
+        container reports Running under another Status.
+
+        Args:
+            log_folder: The service's log folder, or None when none is known
+            service_name: Name of the service
+
+        Returns:
+            State.Running, or None when the file is missing, unreadable or
+            holds no boolean Running.
+        """
+        if not log_folder:
+            return None
+        text = self._read_small_file(
+            os.path.join(log_folder, f"{service_name}_inspect.json")
+        )
+        if text is None:
+            return None
+        try:
+            inspect = json.loads(text)
+        except ValueError:
+            return None
+        if isinstance(inspect, list):
+            inspect = inspect[0] if inspect else None
+        if not isinstance(inspect, dict):
+            return None
+        state = inspect.get("State")
+        running = state.get("Running") if isinstance(state, dict) else None
+        return running if isinstance(running, bool) else None
+
+    def _silent_tester_detail(
+        self,
+        compile_evidence: Optional[Dict[str, Any]],
+        running_when_graded: Optional[bool] = None,
+    ) -> str:
+        """Name why the tester's own output holds no verdict.
+
+        A tester still running when graded comes first: its compile files
+        then describe a run that had not ended.
+
+        Args:
+            compile_evidence: What _read_compile_evidence found, or None
+            running_when_graded: What _read_running_when_graded found
+
+        Returns:
+            One sentence naming the case.
+        """
+        if running_when_graded is True:
+            return "The tester was still running when graded"
+        if compile_evidence is None:
+            return "The tester printed nothing the grader reads"
+        state = compile_evidence["state"]
+        if state == "failed":
+            if "command" in compile_evidence:
+                return (
+                    f"The compile failed: command {compile_evidence['command']} "
+                    f"exited {compile_evidence['exit_code']}"
+                )
+            return f"The compile failed: {compile_evidence['status']}"
+        if state == "unfinished":
+            return (
+                "The compile did not finish "
+                f"(last command {compile_evidence['command']} exited 0)"
+            )
+        return "The tester ran but printed nothing the grader reads"
+
     def _analyze_service_outputs(
-        self, service_name: str, outputs: Dict[str, str]
+        self,
+        service_name: str,
+        outputs: Dict[str, str],
+        log_folder: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Analyze outputs for a single service with enhanced details.
@@ -221,6 +433,9 @@ class IvyAnalysisMixin:
         Args:
             service_name: Name of the service
             outputs: Service outputs by type
+            log_folder: The service's log folder, given for the tester's own
+                row only; its compile/ status files then decide
+                compilation_succeeded.
 
         Returns:
             Enhanced analysis result for the service
@@ -271,9 +486,22 @@ class IvyAnalysisMixin:
             )
             result.update(stdout_analysis)
 
-        # Check compilation and test execution markers
-        result["compilation_succeeded"] = self._check_compilation_status(outputs)
+        # Check compilation and test execution markers. The tester's own compile
+        # status files, when there are any, say more than any output marker.
+        compile_evidence = (
+            self._read_compile_evidence(log_folder) if log_folder else None
+        )
+        if compile_evidence is not None:
+            result["compilation_succeeded"] = compile_evidence["state"] == "compiled"
+        else:
+            result["compilation_succeeded"] = self._check_compilation_status(outputs)
         result["test_executed"] = self._verify_test_execution(outputs)
+
+        own_row = service_name == getattr(self, "service_name", None)
+        if own_row:
+            result["running_when_graded"] = self._read_running_when_graded(
+                log_folder, service_name
+            )
 
         # --- IVY verdict determination (primary decision logic) ---
         stdout_content = outputs.get("stdout", "")
@@ -312,7 +540,7 @@ class IvyAnalysisMixin:
             result["execution_successful"] = False
             result["service_status"] = "inconclusive"
             result["error_messages"].extend(verdict_info["details"])
-        elif service_name == getattr(self, "service_name", None):
+        elif own_row:
             # The tester's own output holds no verdict: whatever the reason, the
             # run did not test the IUT. Other services' rows keep the fallback
             # below, so an IUT's own output can never fail a run.
@@ -320,7 +548,9 @@ class IvyAnalysisMixin:
             result["execution_successful"] = False
             result["service_status"] = "inconclusive"
             result["error_messages"].append(
-                "The tester printed nothing the grader reads"
+                self._silent_tester_detail(
+                    compile_evidence, result["running_when_graded"]
+                )
             )
         else:
             # UNKNOWN – fall back to compilation + lifecycle heuristics
@@ -658,10 +888,6 @@ class IvyAnalysisMixin:
         Returns:
             True if test was executed
         """
-        # Check test_results first
-        if "test_results" in outputs:
-            return True
-
         # Check stdout for IVY-specific execution evidence
         if "stdout" in outputs and outputs["stdout"]:
             stdout = outputs["stdout"]

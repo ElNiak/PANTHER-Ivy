@@ -1,16 +1,18 @@
 #lang ivy1.7
 
-# BGP UPDATE Replace-Route Compliance Test [rfc4271:9.1.2]
+# BGP UPDATE Replace-Route Compliance Test [rfc4271:9:implicit_withdraw]
 #
-# Restricted variant of bgp_speaker_test_update that forces the scenario
-# to `replace_route`. Advertises NLRI 192.168.1.0/24 with ORIGIN=INCOMPLETE
+# Restricted variant of bgp_speaker_test_update that exports only
+# generate_update_replace_route. Advertises NLRI 192.168.1.0/24 with ORIGIN=INCOMPLETE
 # to exercise implicit-withdraw / attribute-replacement semantics in the
 # IUT's Adj-RIB-In.
 #
-# Per [rfc4271:9.1.2]: "If the route is learned from an external peer,
-# the local BGP speaker MUST replace the NEXT_HOP attribute and the MED
-# attribute of the existing route with the values of the corresponding
-# attributes of the newly received route..."
+# Per [rfc4271:9:implicit_withdraw]: "If the UPDATE message contains a
+# feasible route, the Adj-RIB-In will be updated with this route as follows:
+# if the NLRI of the new route is identical to the one the route currently
+# has stored in the Adj-RIB-In, then the new route SHALL replace the older
+# route in the Adj-RIB-In, thus implicitly withdrawing the older route from
+# service."
 
 include order
 include file
@@ -32,8 +34,16 @@ after init {
     acceptable_error(bgp_error_code.fsm_error) := true;
 }
 
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns clear it, so an OPEN after a
+# reconnect stays allowed.
 before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
     if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
     }
 }
 
@@ -49,13 +59,13 @@ before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_noti
     }
 }
 
-# Restrict scenario to replace_route — isolated validation of implicit-withdraw.
-before generate_update(src:bgp_id, dst:bgp_id, scen:update_scenario) {
+# Restricted to replace_route by exporting only its generator — isolated
+# validation of implicit-withdraw.
+before generate_update_replace_route(src:bgp_id, dst:bgp_id) {
     if _generating {
         # [rfc4271:8.2.2] FRR must reach Established (receives Ivy's KEEPALIVE)
         # before UPDATE; otherwise rejects with FSM Error 5/2.
         require keepalive_sent;
-        require scen = replace_route;
     }
 }
 
@@ -68,7 +78,7 @@ after bgp_keepalive_message_event {
     }
 }
 
-after generate_update {
+after generate_update_replace_route {
     if _generating {
         update_sent := true;
     }
@@ -77,7 +87,7 @@ after generate_update {
 export bgp_open_message_event
 export bgp_keepalive_message_event
 export bgp_notification_message_event
-export generate_update
+export generate_update_replace_route
 
 export action _finalize = {
     require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]

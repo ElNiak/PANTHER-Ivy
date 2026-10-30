@@ -4,7 +4,7 @@ Single source of truth for verdict logic, regex patterns, crash indicators,
 and role utilities. Zero PANTHER imports - these are standalone pure functions.
 """
 import re
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
 # -- Verdict constants --
 VERDICT_NON_COMPLIANT = "NON_COMPLIANT"
@@ -51,24 +51,41 @@ CRASH_INDICATORS_IUT = [
 ]
 
 
-# What each kind of failure means, for the detail a reader acts on.
-_FAILURE_KINDS = {
-    "Assertion": "a requirement on a message the IUT sent was not met",
-    "Assumption": "a tester generator guard or a _finalize check failed",
+# What a failed assertion means, for the detail a reader acts on.
+_ASSERTION_MEANING = "a requirement on a message the IUT sent was not met"
+
+# What a failed assumption means, by the case Ivy's stderr flags name.
+_ASSUMPTION_MEANINGS = {
+    "finalize": "a _finalize check failed",
+    "guard": (
+        "a tester generator guard failed while the tester was generating its own"
+        " message: the run did not test the IUT"
+    ),
+    "received": "a check on a message the IUT sent failed",
+    "unknown": (
+        "outside _finalize: a generator guard or a check on a message the IUT sent"
+    ),
 }
 
+# Ivy's ivy_assume writes four stderr lines per failed assumption: the
+# requirement's source text, "<site>: error: assumption failed",
+# "is_LineInFinalizeAction: 0|1" and "is_generating: 0|1". The site is the one
+# its stdout line names. Older testers print no generating line.
+_ASSUMPTION_ERROR_SUFFIX = ": error: assumption failed"
+_FINALIZE_FLAG = "is_LineInFinalizeAction: "
+_GENERATING_FLAG = "is_generating: "
 
-def _describe_failures(kind: str, contents: List[str]) -> List[str]:
-    """Pair Ivy's site and source-text lines into one detail per failure.
+
+def _pair_failures(contents: List[str]) -> List[Tuple[str, str]]:
+    """Pair Ivy's site and source-text lines into one entry per failure.
 
     Args:
-        kind: "Assertion" or "Assumption".
         contents: The text inside each matched ``..._failed(...)`` line, in
             stdout order.
 
     Returns:
-        One detail line per failure, naming the kind, the site and the
-        source text when Ivy printed them.
+        One (site, source) pair per failure; either is "" when Ivy did not
+        print it.
     """
     failures: List[List[str]] = []
     for content in contents:
@@ -79,19 +96,113 @@ def _describe_failures(kind: str, contents: List[str]) -> List[str]:
             failures[-1][1] = text
         else:
             failures.append(["", text])
-    details = []
-    for site, source in failures:
-        head = f"{kind} failed at {site}" if site else f"{kind} failed"
-        body = f": {source}" if source else ""
-        details.append(f"{head}{body} -- {_FAILURE_KINDS[kind]}")
-    return details
+    return [(site, source) for site, source in failures]
+
+
+def _describe(kind: str, site: str, source: str, meaning: str) -> str:
+    """Write one failure's detail: its kind, site, source text and meaning."""
+    head = f"{kind} failed at {site}" if site else f"{kind} failed"
+    body = f": {source}" if source else ""
+    return f"{head}{body} -- {meaning}"
+
+
+def _assumption_flags(stderr: str) -> Dict[str, List[Dict[str, Optional[bool]]]]:
+    """Read the flags Ivy printed on stderr for each failed assumption.
+
+    A block starts at a "<site>: error: assumption failed" line and takes the
+    flag lines that follow it, up to the next such line.
+
+    Args:
+        stderr: Standard error from the test binary.
+
+    Returns:
+        For each site, its blocks in stderr order, each with a ``finalize``
+        and a ``generating`` flag; a flag is None when Ivy printed none.
+    """
+    blocks: Dict[str, List[Dict[str, Optional[bool]]]] = {}
+    current: Optional[Dict[str, Optional[bool]]] = None
+    for line in (stderr or "").splitlines():
+        line = line.strip()
+        if line.endswith(_ASSUMPTION_ERROR_SUFFIX):
+            current = {"finalize": None, "generating": None}
+            blocks.setdefault(line[: -len(_ASSUMPTION_ERROR_SUFFIX)], []).append(
+                current
+            )
+        elif current is not None:
+            for key, prefix in (
+                ("finalize", _FINALIZE_FLAG),
+                ("generating", _GENERATING_FLAG),
+            ):
+                if line.startswith(prefix) and current[key] is None:
+                    current[key] = _flag_value(line[len(prefix) :])
+    return blocks
+
+
+def _flag_value(text: str) -> Optional[bool]:
+    """Read one of Ivy's 0/1 flags; None for anything else."""
+    return {"0": False, "1": True}.get(text.strip())
+
+
+def _assumption_case(flags: Optional[Dict[str, Optional[bool]]]) -> str:
+    """Name a failed assumption's case from its stderr flags.
+
+    Args:
+        flags: The failure's stderr block, or None when it has none.
+
+    Returns:
+        "finalize" when Ivy flagged a ``_finalize`` check, whatever the
+        generating flag says. Outside ``_finalize``: "guard" when the tester
+        was generating its own message, "received" when it was checking one
+        the IUT sent, and "unknown" when Ivy printed no flag to say which.
+    """
+    if flags is None or flags["finalize"] is None:
+        return "unknown"
+    if flags["finalize"]:
+        return "finalize"
+    if flags["generating"] is None:
+        return "unknown"
+    return "guard" if flags["generating"] else "received"
+
+
+def _describe_assumptions(
+    contents: List[str], stderr: str
+) -> List[Tuple[str, str]]:
+    """Write one detail per failed assumption, naming its case.
+
+    The k-th failure at a site takes the k-th stderr block at that site; a
+    failure with no site, or no block, has no flags.
+
+    Args:
+        contents: The text inside each matched ``assumption_failed(...)``
+            line, in stdout order.
+        stderr: Standard error from the test binary.
+
+    Returns:
+        One (case, detail line) pair per failure.
+    """
+    blocks = _assumption_flags(stderr)
+    seen: Dict[str, int] = {}
+    described = []
+    for site, source in _pair_failures(contents):
+        flags = None
+        if site:
+            index = seen.get(site, 0)
+            seen[site] = index + 1
+            site_blocks = blocks.get(site, [])
+            if index < len(site_blocks):
+                flags = site_blocks[index]
+        case = _assumption_case(flags)
+        detail = _describe("Assumption", site, source, _ASSUMPTION_MEANINGS[case])
+        described.append((case, detail))
+    return described
 
 
 def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
     """Determine Ivy test verdict from stdout/stderr output.
 
     Verdict precedence:
-    1. assertion_failed(...) or assumption_failed(...) in stdout -> NON_COMPLIANT
+    1. assertion_failed(...) or assumption_failed(...) in stdout -> NON_COMPLIANT,
+       or INCONCLUSIVE when every failure is a tester generator guard
     2. Tester crash (segfault/SIGSEGV/dumped core) -> TESTER_CRASH
     3. test_completed in stdout -> NO_VIOLATION_FOUND
     4. Protocol activity (</>  lines) without test_completed -> INCONCLUSIVE
@@ -105,10 +216,19 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
 
     Rule 1 reads both of Ivy's failure lines. An assertion_failed line is a
     ``require`` in a monitor on a message the tester received, so the tester
-    rejected a message the IUT sent; an assumption_failed line is the tester's
-    own generator guard or a ``_finalize`` check. Either way Ivy prints the
-    line and then exits with code 1, before test_completed: that exit is the
-    tester stopping on the evidence, not a cut-off, so rule 1 outranks rule 4.
+    rejected a message the IUT sent; Ivy then exits with code 1, before
+    test_completed. An assumption_failed line is a ``_finalize`` check, a
+    tester generator guard, or a ``require`` that both paths run, checked on a
+    message the IUT sent. Ivy's stderr says which: a failed ``_finalize``
+    check prints "is_LineInFinalizeAction: 1" and the run goes on to
+    test_completed; any other prints 0 and exits with code 1, and then
+    "is_generating: 1" for a generator guard, 0 for a check on a message the
+    IUT sent. Each detail names its case from those flags. A run whose only
+    failures are generator guards is INCONCLUSIVE: the tester stopped on its
+    own limit and the IUT was not shown wrong. A failure with no generating
+    line (an older tester) stays NON_COMPLIANT, as does any run with another
+    failure. An exit on a failure is the tester stopping, not a cut-off, so
+    rule 1 outranks rule 4.
 
     Rule 2 sits above rules 3 and 4 deliberately. A tester that died cannot
     certify compliance, because the crash may have prevented it from ever
@@ -155,10 +275,20 @@ def determine_verdict(stdout: str, stderr: str) -> Dict[str, object]:
     if assertion_failures or assumption_failures:
         # A violation the tester actually observed is authoritative, even if the
         # process later died: the evidence was already produced. Ivy exits with
-        # code 1 right after printing it, so no test_completed follows.
-        verdict = VERDICT_NON_COMPLIANT
-        details.extend(_describe_failures("Assertion", assertion_contents))
-        details.extend(_describe_failures("Assumption", assumption_contents))
+        # code 1 right after printing it, except after a _finalize check,
+        # where test_completed follows.
+        assumptions = _describe_assumptions(assumption_contents, stderr)
+        # A failed generator guard is the tester stopping on its own limit:
+        # it did not test the IUT. Any other failure is evidence against it.
+        only_guards = not assertion_failures and all(
+            case == "guard" for case, _ in assumptions
+        )
+        verdict = VERDICT_INCONCLUSIVE if only_guards else VERDICT_NON_COMPLIANT
+        details.extend(
+            _describe("Assertion", site, source, _ASSERTION_MEANING)
+            for site, source in _pair_failures(assertion_contents)
+        )
+        details.extend(detail for _, detail in assumptions)
     else:
         # A crashed tester can NEVER certify compliance. This check used to sit
         # behind `if verdict == VERDICT_UNKNOWN`, i.e. AFTER the two

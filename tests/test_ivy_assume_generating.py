@@ -83,3 +83,20 @@ def test_failed_assumption_prints_whether_the_tester_was_generating(emitted_cpp)
     body = _ivy_assume_body(emitted_cpp)
     assert GENERATING_PRINT in body
     assert body.index(FLAG_PRINT) < body.index(GENERATING_PRINT) < body.index(EXIT_ON_FLAG)
+
+
+def _init_gen_generate_body(cpp: str) -> str:
+    start = cpp.index("bool init_gen::generate(")
+    end = cpp.index("return __res;", start)
+    return cpp[start:end]
+
+
+def test_init_gen_leaves_the_generating_flag_alone(emitted_cpp):
+    """``main`` clears ``_generating`` before ``init_gen`` runs; init must not redraw it.
+
+    A redrawn flag stayed true until the first generator ran, so a message
+    received first was checked against the generator-only requires.
+    """
+    body = _init_gen_generate_body(emitted_cpp)
+    assert "_generating" not in body
+    assert "ivy._generating = false;" in emitted_cpp

@@ -35,8 +35,10 @@ module udp_impl(host,pkt,ser,des) = {
 	#include <arpa/inet.h>
 	#include <sys/ioctl.h>
 	#include <net/if.h>
+	#ifdef __linux__
 	#include <linux/if_packet.h>
 	#include <linux/if_ether.h>
+	#endif
 	#include <netinet/ip.h>
 	#include <netinet/tcp.h>
 	#include <iomanip>
@@ -86,6 +88,20 @@ module udp_impl(host,pkt,ser,des) = {
         if (sock < 0)
             { std::cerr << "cannot create socket\n"; exit(1); }
         return sock;
+    }
+
+    // Bind a socket to a network interface by name. Linux uses SO_BINDTODEVICE;
+    // macOS has no such option and binds by interface index with IP_BOUND_IF.
+    // Returns < 0 on failure, like setsockopt.
+    int bind_socket_to_device(int s, const char *dev) {
+    #ifdef __linux__
+        return setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, dev, strlen(dev));
+    #else
+        unsigned int ifindex = if_nametoindex(dev);
+        if (ifindex == 0)
+            return -1;
+        return setsockopt(s, IPPROTO_IP, IP_BOUND_IF, &ifindex, sizeof(ifindex));
+    #endif
     }
 
 
@@ -170,6 +186,9 @@ module udp_impl(host,pkt,ser,des) = {
 				return;
 			}
 
+// Eavesdropped frames are parsed with Linux header layouts (ethhdr, iphdr), so
+// this path only exists on Linux; elsewhere eavesdrop() refuses to start.
+#ifdef __linux__
 			if(eavesdrop) {
 				std::cerr << "DEBUG: Eavesdrop mode enabled, processing packet of " << bytes << " bytes" << std::endl;
 
@@ -339,7 +358,9 @@ module udp_impl(host,pkt,ser,des) = {
 				else {
 					std::cerr << "RECEIVING NOT UDP NOR TCP\n";
 				}
-			} else {
+			} else
+#endif
+			{
 				std::cerr << "DEBUG: Standard UDP processing mode, bytes=" << bytes << std::endl;
 
 				// Validate bytes before resizing
@@ -499,7 +520,7 @@ object impl(me:host) = {
 						exit(EXIT_FAILURE);
 					}
 				}*/
-				if (setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, dev, strlen(dev)) < 0) {
+				if (bind_socket_to_device(s, dev) < 0) {
 					perror("setsockopt: bind to device");
 					exit(EXIT_FAILURE);
 				}
@@ -570,6 +591,7 @@ object impl(me:host) = {
 			}
 			int l = strlen(dev);
 
+#ifdef __linux__
 			// Create a raw socket
 			s = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
 			//s = socket(AF_INET, SOCK_DGRAM,0);
@@ -603,6 +625,12 @@ object impl(me:host) = {
 			if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &v, sizeof(v)) < 0 || setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &v, sizeof(v)) < 0) {
 				perror("setsockopt(SO_REUSEADDR) failed");
 			}
+#else
+			// Raw link-layer capture uses AF_PACKET, which is Linux-only (macOS would need BPF).
+			std::cerr << "eavesdrop: raw packet capture is only supported on Linux" << std::endl;
+			s = -1;
+			exit(EXIT_FAILURE);
+#endif
 
 			/*
 			struct sockaddr_in v_dst = {};
@@ -654,11 +682,14 @@ object impl(me:host) = {
 					exit(EXIT_FAILURE);
 				}
 				int v = 1;
+#ifdef __linux__
+				// IP_FREEBIND allows binding an address not (yet) configured on the host; macOS has no equivalent.
 				if (setsockopt(s, SOL_IP, IP_FREEBIND, &v, sizeof(v)) < 0) {
 					perror("setsockopt: freebind");
 					exit(EXIT_FAILURE);
 				}
-				if (setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, dev, l) < 0) {
+#endif
+				if (bind_socket_to_device(s, dev) < 0) {
 					char s[100];
 					sprintf(s, "setsockopt: bind to device %s", dev);
 					perror(s);
@@ -758,6 +789,8 @@ object impl(me:host) = {
 			std::cerr << "source port number " << ntohs(sin.sin_port) << std::endl;
 		}
 
+// The eavesdrop path builds raw IP/UDP headers with Linux struct layouts (iphdr, udphdr).
+#ifdef __linux__
 		if (eavesdrop) {
 			// Eavesdrop
 			//close(s); //causes error
@@ -931,7 +964,9 @@ object impl(me:host) = {
 				}
 				close(raw_sock);
 
-			} else {
+			} else
+#endif
+			{
 				std::cerr << "not eavesdrop" << std::endl;
 				int error = 0;
 				socklen_t lsen = sizeof(error);

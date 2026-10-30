@@ -555,11 +555,11 @@ around packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
     #     }
     # };
     last_pkt_num(scid,pkt.ptype) := pkt.seq_num;
-    require ~sent_pkt(scid,pkt.ptype,pkt.seq_num);  # [4]
+    require ~sent_pkt(scid,pkt.ptype,pkt.seq_num);  # [4, rfc9000:12.3:no_packet_number_reuse]
     sent_pkt(scid,pkt.ptype,pkt.seq_num) := true;  # [1]
 
     # The payload may not be empty
-    require num_queued_frames(scid) > 0; # [7]
+    require num_queued_frames(scid) > 0; # [7, rfc9000:12.4:payload_has_frame]
 
 
     # The payload must exactly match the queued frames.
@@ -1569,14 +1569,14 @@ action handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:c
     if ~ _generating  {
         # for tests where we check that the implementation behave well if not present
         if client_non_zero_scil & ~(scid = 1) & (client_initial_version = 0x00000001 | client_initial_version = 0x00000001){ # TODO
-            require initial_source_connection_id.is_set(trans_params(scid));  # [5]
+            require initial_source_connection_id.is_set(trans_params(scid));  # [5, rfc9000:7.3:includes_initial_scid]
         };
     };
     if is_client_hello {
-        require ~stateless_reset_token.is_set(trans_params(scid));  # [4]
+        require ~stateless_reset_token.is_set(trans_params(scid));  # [4, rfc9000:18.2:client_no_stateless_reset_token]
     } else {
         if ~ _generating & ~(scid = 1) {  # TODO
-            require original_destination_connection_id.is_set(trans_params(scid));  # [6]
+            require original_destination_connection_id.is_set(trans_params(scid));  # [6, rfc9000:7.3:server_includes_odcid]
         };
     };
 
@@ -1599,7 +1599,7 @@ action handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:c
     # [7]
     if min_ack_delay.is_set(trans_params(scid)) & max_ack_delay.is_set(trans_params(scid)) {
         var min_ack_milli := min_ack_delay.value(trans_params(scid)).exponent_8; #  * 1000;
-        require  min_ack_milli < milliseconds_to_microseconds(max_ack_delay.value(trans_params(scid)).exponent_8);  # [1]
+        require  min_ack_milli < milliseconds_to_microseconds(max_ack_delay.value(trans_params(scid)).exponent_8);  # [7]
     };
 
     # Chris

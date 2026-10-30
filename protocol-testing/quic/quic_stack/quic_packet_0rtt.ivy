@@ -305,7 +305,7 @@ around packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_0rtt) {
     # 0-RTT and 1-RTT belongs to application PN space
     # TODO make more elegant
     var pn_app_space := quic_packet_type.one_rtt;
-    require ~sent_pkt(scid,pn_app_space,pkt.seq_num);  # [4]
+    require ~sent_pkt(scid,pn_app_space,pkt.seq_num);  # [4, rfc9000:12.3:no_packet_number_reuse]
     sent_pkt(scid,pn_app_space,pkt.seq_num) := true;   # [1]
 
 
@@ -314,7 +314,7 @@ around packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_0rtt) {
     #require pkt.ptype = quic_packet_type.one_rtt;
     #queued_level_rtt(scid) := quic_packet_type.zero_rtt;
 
-    require num_queued_frames_rtt(scid) > 0;  # [7]
+    require num_queued_frames_rtt(scid) > 0;  # [7, rfc9000:12.4:payload_has_frame]
 
     # The payload must exactly match the queued frames.
 

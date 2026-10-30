@@ -1393,6 +1393,13 @@ public:
         code_line(impl,cpptype.short_name()+'::prepare()')
     code_line(impl,'alits.clear()')
     for sym in all_state_symbols():
+        # `_generating` is the tester's mode flag, not model state: main()
+        # sets it false before calling init_gen, and only a generator may set
+        # it true. Randomising it here left it true until the first generator
+        # ran, so a message received before then was checked against the
+        # generator-only requires (BGP join vs FRR failed this way, seed 1).
+        if sym.name == '_generating':
+            continue
         if slv.solver_name(il.normalize_symbol(sym)) != None: # skip interpreted symbols
             global is_derived
             if sym_is_member(sym):

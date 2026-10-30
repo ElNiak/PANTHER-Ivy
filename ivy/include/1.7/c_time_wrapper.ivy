@@ -170,7 +170,14 @@ module c_time_wrapper(timer) = {
 				std::cerr <<  "Timeout occurred. Sending SIGUSR3...\n";
 				//kill(getpid(), SIGUSR1);
 				//kill(getpid(), SIGUSR3);
+#ifdef __APPLE__
+				// macOS has no sigqueue(), and the SIGUSR3 handler reads its payload from
+				// si_value, which kill() leaves empty: fail clearly instead of crashing.
+				std::cerr << "sleep_signal: sigqueue() is not available on macOS\n";
+				_exit(EXIT_FAILURE);
+#else
 				sigqueue(getpid(), SIGUSR3, sigdata); //not implemented in shadow
+#endif
 			} else {
 				std::cerr << "Received signal "<< signum << "\n";
 				// Handle other signals as needed
