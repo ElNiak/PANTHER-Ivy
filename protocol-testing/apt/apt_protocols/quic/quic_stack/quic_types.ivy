@@ -85,9 +85,10 @@ interpret cid_length -> bv[4]
 type cid_seq
 interpret cid_seq -> bv[16]
 
-# Stateless reset tokens
+# Stateless reset tokens. A received one keeps its 16 bytes. The two bounds are for
+# the numbers that the tester draws for its own ones.
 type reset_token
-interpret reset_token -> longbv[1][13][20]
+interpret reset_token -> longbv[1][2147483647][20]
 #-> bv[31]
 
 # IP (or before ip module ?)

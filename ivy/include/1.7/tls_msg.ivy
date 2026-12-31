@@ -79,6 +79,11 @@ module tls_intf(cid,index,bytes,lower,extens,hextens,exten_ser,seq_num) = {
 
     action create_0rtt(c:cid, is_server:bool, e:extens, he:hextens)
 
+    # Whether the server has refused the early data of a connection that
+    # `create_0rtt` made. It is false as long as the server has not answered.
+
+    action early_data_refused(c:cid) returns (refused:bool)
+
     action get_old_retry_token returns (b:stream_data)
 
     action save_token(token:stream_data)
@@ -93,6 +98,8 @@ module tls_intf(cid,index,bytes,lower,extens,hextens,exten_ser,seq_num) = {
 
     action save_initial_max_stream_id_bidi(i:stream_id)
 
+    action save_initial_max_stream_id_uni(i:stream_id)
+
     action save_active_connection_id_limit(i:stream_pos)
 
     action get_initial_max_stream_data_uni returns(i:stream_pos)
@@ -104,6 +111,8 @@ module tls_intf(cid,index,bytes,lower,extens,hextens,exten_ser,seq_num) = {
     action get_initial_max_stream_data_bidi_local returns(i:stream_pos)
 
     action get_initial_max_stream_id_bidi returns(i:stream_id)
+
+    action get_initial_max_stream_id_uni returns(i:stream_id)
 
     action get_active_connection_id_limit returns(i:stream_pos)
 

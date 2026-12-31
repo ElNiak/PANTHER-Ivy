@@ -1,55 +1,46 @@
-from typing import List, Tuple
+import glob
+from typing import Dict, List
 
 
 class IvyOutputPatternMixin:
     """
-    Mixin for Ivy-specific output patterns following PANTHER phase-based standard.
+    Mixin that names the Ivy tester's own result files for the record of a run.
 
-    This mixin implements the get_output_patterns() method to organize outputs
-    into phase-based directories matching the Docker container directory layout
-    created by entrypoint.sh.jinja, where each execution phase writes to its own
-    subdirectory (pre-compile/, compile/, runtime/, test/).
+    PANTHER's general list (IServiceManager.get_output_patterns) names the files
+    that every service has, such as stdout.log, and those are what the analysis
+    grades. This mixin adds the files that only an Ivy tester has, through the
+    hook for additional files, so the general list stays in force. The class
+    that uses the mixin must list it before IServiceManager's subclasses, whose
+    own hook names no file.
     """
 
-    def get_output_patterns(self) -> List[Tuple[str, str]]:
+    def get_additional_output_discovery_patterns(self) -> Dict[str, List[str]]:
         """
-        Get phase-based output patterns for Ivy service.
+        Get the tester's own result files, in its log folder.
+
+        They join the record of a run and never count for its verdict. An output
+        is collected under "<type>_<service>", and the analysis takes a key with
+        stdout, stderr or compile_status in such a place for text to grade
+        (IvyAnalysisMixin._parse_output_key). The types here therefore say
+        output, errors and result instead.
 
         Returns:
-            List[Tuple[str, str]]: Output patterns with phase organization
+            Dict[str, List[str]]: For each output type the one file it names.
         """
-        patterns = [
-            # Ivy-specific root-level log
-            ("ivy_log", "ivy_{service_name}.log"),
-            # Phase-based stdout/stderr
-            ("pre_compile_stdout", "pre-compile/stdout.log"),
-            ("pre_compile_stderr", "pre-compile/stderr.log"),
-            ("pre_compile_env", "pre-compile/ivy_env.sh"),
-            ("compile_stdout", "compile/stdout.log"),
-            ("compile_stderr", "compile/stderr.log"),
-            ("compile_log", "compile/ivy_compile.log"),
-            ("compile_status", "compile/compilation_status.txt"),
-            ("runtime_stdout", "runtime/stdout.log"),
-            ("runtime_stderr", "runtime/stderr.log"),
-            ("runtime_setup", "runtime/ivy_setup.log"),
-            ("test_stdout", "test/stdout.log"),
-            ("test_stderr", "test/stderr.log"),
-            ("test_results", "test/test_results.json"),
-            # Artifacts (root-level, matching Docker container layout)
-            ("pcap", "{service_name}.pcap"),
-            ("sslkeylog", "sslkeylogfile.txt"),
-            ("post_compile_log", "ivy_post_compile.log"),
-        ]
-
-        # Protocol-specific additions
-        if hasattr(self, "get_protocol_name"):
-            protocol = self.get_protocol_name()
-            if protocol == "quic":
-                patterns.extend(
-                    [
-                        ("qlog", "*.qlog"),
-                        ("keys", "*keys.log"),
-                    ]
-                )
-
-        return patterns
+        return {
+            "pre_compile_output": ["pre-compile/stdout.log"],
+            "pre_compile_errors": ["pre-compile/stderr.log"],
+            "pre_compile_setup_log": ["pre-compile/ivy_setup.log"],
+            "compile_output": ["compile/stdout.log"],
+            "compile_errors": ["compile/stderr.log"],
+            "compile_setup_log": ["compile/ivy_setup.log"],
+            "compile_log": ["compile/ivy_compile.log"],
+            "compile_result": ["compile/compilation_status.txt"],
+            "post_compile_output": ["post-compile/stdout.log"],
+            "post_compile_errors": ["post-compile/stderr.log"],
+            "post_compile_log": ["ivy_post_compile.log"],
+            # The general list names these two for some protocols only, and the
+            # second one in the log folder itself
+            "pcap": [f"{glob.escape(self.service_name)}.pcap"],
+            "sslkeylog": ["artifacts/sslkeylogfile.txt"],
+        }

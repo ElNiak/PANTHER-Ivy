@@ -1,5 +1,9 @@
 #lang ivy1.7
 
+# NOT USABLE YET: what the tester sends is no error, so no peer has to close for it.
+# The limit in its STREAMS_BLOCKED frame is 2^57-1, and only a value above 2^60 is an
+# error [rfc9000:19.14].
+
 include order
 include quic_infer
 include file
@@ -23,14 +27,16 @@ before frame.streams_blocked.handle(f:frame.streams_blocked,scid:cid,dcid:cid) {
     }
 }
 
+# This test provokes FRAME_ENCODING_ERROR or STREAM_LIMIT_ERROR.
+
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x7) | error_fits(ec,0x4) }
+
 # Generate connection_close frames only for the client.
 
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require client.ep.addr ~= 0;
         require scid = the_cid;
-    } else {
-        require is_frame_encoding_error | is_stream_limit_error
     }
 }
 
@@ -74,5 +80,6 @@ export frame.streams_blocked.handle
 
 export action _finalize = {
     # chris TODO
-    require is_frame_encoding_error | is_stream_limit_error;
+    # Only the expected close leaves an error behind: any other one has failed.
+    require ~is_no_error;
 }

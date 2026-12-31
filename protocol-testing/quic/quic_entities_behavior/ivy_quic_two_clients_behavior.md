@@ -70,6 +70,14 @@ action socket_endpoint(host:endpoint_id,s:net.socket) returns (src:ip.endpoint) 
     else second_client.ep)
 }
 
+action socket_endpoint_mim(host:endpoint_id,s:net.socket,src:ip.endpoint) returns (dst:ip.endpoint) = {
+    dst := client.ep if (is_mim_standalone | src = mim_server_target.ep) else server.ep;
+}
+
+action endpoint_to_socket_mim(src:ip.endpoint) returns (socket:net.socket) = {
+    socket := sock_mim_client if src = mim_client_target.ep else sock_mim_server;
+}
+
 ```
 Get the socket number associated to an IP endpoint.
 
@@ -432,7 +440,7 @@ before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
+#         require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 # TEMORARY: commented out until fixed

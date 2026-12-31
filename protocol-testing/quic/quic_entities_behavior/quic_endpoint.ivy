@@ -97,7 +97,9 @@ object quic_endpoint = {
                             client_initial_dcil := dcil;
                             ikm := ppkt.segment(6,6+dcil); # dcid
                         };
-                        var dcid : cid := bytes_to_cid(ikm);
+                        # The number only: in a short packet these bytes are no identifier,
+                        # and reference_pkt_num keeps those of a long one.
+                        var dcid : cid := prot.header_cid(ikm,false);
                         total_data_received := total_data_received + ppkt.size;
                         # if total_data_received > 3 * total_data_sent { # Only for server
                         #     call show_data_received(total_data_received);
@@ -270,7 +272,9 @@ object quic_endpoint = {
                             client_initial_dcil := dcil;
                             ikm := ppkt.segment(6,6+dcil); # dcid
                         };
-                        var dcid : cid := bytes_to_cid(ikm);
+                        # The number only: in a short packet these bytes are no identifier,
+                        # and reference_pkt_num keeps those of a long one.
+                        var dcid : cid := prot.header_cid(ikm,false);
                         total_data_received := total_data_received + ppkt.size;
                         if total_data_received > 3 * total_data_sent {
                             call show_data_received(total_data_received);
@@ -312,7 +316,9 @@ object quic_endpoint = {
                         client_initial_dcil := dcil;
                         ikm := ppkt.segment(6,6+dcil); # dcid
                     };
-                    var dcid : cid := bytes_to_cid(ikm);
+                    # The number only: in a short packet these bytes are no identifier,
+                    # and reference_pkt_num keeps those of a long one.
+                    var dcid : cid := prot.header_cid(ikm,false);
                     total_data_received := total_data_received + ppkt.size;
                     if total_data_received > 3 * total_data_sent {
                         call show_data_received(total_data_received);
@@ -328,8 +334,11 @@ object quic_endpoint = {
                         var is_pad := is_padding_packet(res.payload); # For picoquic  client
                         if is_pad { #is_pad | is_rand_pad
                             call padding_packet_event(host,src,dst,ppkt);
-                        } else if tt = 0x10  & ~(bversion = 0) {
+                        } else if is_long & tt = 0x10  & ~(bversion = 0) {
                             #for client test, 0rtt packet
+                            # A short header has no type and no version: of these two bits
+                            # one is the spin bit and the other is encrypted, and the
+                            # destination ID begins where the version would be.
                             call tls_client_0rtt_response(src,dst,res.data);
                         } else {
                             call clear_packet(src,dst,rnum,res.data);

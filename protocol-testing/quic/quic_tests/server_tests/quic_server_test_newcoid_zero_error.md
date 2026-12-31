@@ -1,4 +1,11 @@
 
+NOT USABLE YET: the tester mostly provokes another error. Its NEW_CONNECTION_ID
+frames can have the length 0 or a Retire Prior To field above the sequence number. For
+that a peer has to close with FRAME_ENCODING_ERROR [rfc9000:19.15], and this test
+names PROTOCOL_VIOLATION. A right frame would provoke no error either: only a peer that
+sends packets with a zero-length Destination Connection ID has to answer it with
+PROTOCOL_VIOLATION, and the tester's own identifier has 8 bytes.
+
 ```
 include order
 include quic_infer
@@ -48,17 +55,18 @@ before frame.new_connection_id.handle(f:frame.new_connection_id,scid:cid,dcid:ci
 
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes PROTOCOL_VIOLATION.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0xa) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_protocol_violation
     }
 }
 
@@ -107,7 +115,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_protocol_violation
+    require ~is_no_error;
 }
 ```

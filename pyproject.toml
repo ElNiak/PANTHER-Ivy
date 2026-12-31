@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "panther_ms_ivy"
-version = "1.10.1"
+version = "1.11.0"
 description = "IVy verification tool"
 readme = "README.md"
 license = {text = "MIT"}
@@ -29,6 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Not together with ivy-lsp 0.13.0 or later, which requires another z3-solver.
 z3 = ["z3-solver==4.13.4.0"]
 lsp = ["ivy-lsp; python_version >= '3.11'"]
 

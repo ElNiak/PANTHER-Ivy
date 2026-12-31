@@ -1,0 +1,202 @@
+#lang ivy1.7
+
+# End the test once the tester has handled the server's FIN, or its reset, on every
+# stream whose request went out, or once the server has closed the connection. Both
+# connections of the early-data test include this file.
+#
+# The rule is close to quic_server_test_stream's, and the comment there says why a
+# test may end so. That one waits for the server's FIN on each of the streams 4 to
+# 56. Here, some of them never carry a request, and waiting for them would last
+# until the time limit:
+# - The two tests repeat the `around client_send_event` of
+#   ivy_quic_client_behavior, so `current_stream` moves on by 8 for each request
+#   and every second stream stays unused.
+# - A request frame at level zero_rtt goes to the queue for early data. Only the
+#   early-data packet empties that queue, so a frame made after it is lost. A
+#   connection that sends no early data makes no such frame.
+# - A request made before the server's connection ID is known, and not sent as
+#   early data, is recorded under the first ID and never becomes a frame.
+#
+# Only the server's FIN counts as an answer. A request that the server resets is
+# not waited for, and is not answered, even if a FIN came too: "A receiver of
+# RESET_STREAM can discard any data that it already received on that stream."
+# [rfc9000:19.4] At least one request must have been answered. When the server
+# resets every one, the test ends as well, and `_finalize` says that the run is
+# inconclusive. When the server answers a request without ending the stream, this
+# rule does not end the test: the run goes on to the time limit and is
+# inconclusive.
+#
+# A server may answer early data before the client has finished the handshake, so
+# the end also waits for the server's word that it is finished: "The server MUST
+# send a HANDSHAKE_DONE frame as soon as the handshake is complete. At the
+# client, the handshake is considered confirmed when a HANDSHAKE_DONE frame is
+# received." [rfc9001:4.1.2]
+#
+# After its close a server makes no new answer. While it is closing it can only send
+# its close again: "In the closing state, an endpoint retains only enough information
+# to generate a packet containing a CONNECTION_CLOSE frame and to identify packets as
+# belonging to the connection." [rfc9000:10.2.1] So the test ends after the packet
+# with the server's close. Unless the rule above had ended it by then, the run is
+# inconclusive, and `_finalize` names the close. A close with an error of QUIC never
+# comes that far: it fails where its frame is handled.
+#
+# The rest of the datagram with the close is still handled, but no later datagram is
+# read. So a frame that a server wrongly sends there is not judged. A right server is
+# not blamed for a frame that comes late or out of order, nor for the packet of its
+# close, sent again with the same number: "To minimize the state that an endpoint
+# maintains for a closing connection, endpoints MAY send the exact same packet in
+# response to any received packet." [rfc9000:10.2.1]
+
+relation request_sent(S:stream_id)
+relation done_waiting  # the rule above has ended the test
+relation server_closed  # the packet with the server's close has been handled
+relation closed_by_application
+var closing_code : error_code
+relation cause_said
+
+after init {
+    request_sent(S) := false;
+    done_waiting := false;
+    server_closed := false;
+    closed_by_application := false;
+    closing_code := 0;
+    cause_said := false
+}
+
+action request_test_end = {
+    <<<
+    __ivy_request_end();
+    >>>
+}
+
+# Whether the server reset every request that went out, and there was one. This is
+# a formula and no loop, because Ivy cannot unroll a loop before a check of
+# `_finalize`.
+
+action every_request_was_reset returns (yes:bool) = {
+    yes := (exists S. 4 <= S & S < 60 & request_sent(S)) &
+        (forall S. 4 <= S & S < 60 & request_sent(S) -> stream_reset(the_cid,S))
+}
+
+# Whether the server closed the connection before it had done what the test waits for.
+
+action server_closed_early returns (yes:bool) = {
+    yes := server_closed & ~done_waiting
+}
+
+# `_finalize` also runs while the frame of the server's close is being handled. The
+# rest of its packet is still to come then, so the checks of what the server did wait
+# for the end of the test, which follows that packet.
+
+action close_is_being_handled returns (yes:bool) = {
+    yes := connection_closed & ~server_closed
+}
+
+action announce_reset_requests = {
+    <<<
+    __ivy_out << "test_inconclusive(the server reset every request)" << std::endl;
+    >>>
+}
+
+# run_early_data_pair.sh reads the start of this line: after it, no second connection
+# is made. The code 0xc of QUIC, in an Initial or Handshake packet, stands for a close
+# by the server's application: see `replaces_application_close`.
+
+action announce_early_close(code:error_code,by_application:bool,second:bool) = {
+    <<<
+    char number[16];
+    snprintf(number, sizeof number, "0x%x", (unsigned)code);
+    __ivy_out << "test_inconclusive(the server closed the "
+              << (second ? "second" : "first") << " connection, with the code " << number
+              << (by_application ? " of its application" : " of QUIC")
+              << ", before it had confirmed the handshake and answered every request)"
+              << std::endl;
+    >>>
+}
+
+# The tests call this from `_finalize`. No sentence of the standard asks a server to
+# answer a request or to stay, so neither is a violation. Only one cause is said, and
+# only once: `_finalize` can run again, for a second close in the same datagram. Only
+# the second connection may send early data.
+
+action shows_too_little returns (yes:bool) = {
+    var all_reset := every_request_was_reset;
+    var closed_early := server_closed_early;
+    yes := all_reset | closed_early;
+    if yes & ~cause_said {
+        cause_said := true;
+        if all_reset {
+            call announce_reset_requests
+        } else {
+            call announce_early_close(closing_code,closed_by_application,zero_rtt_allowed)
+        }
+    }
+}
+
+action end_when_answered = {
+    if current_stream >= 60 & handshake_done_recv {
+        var peer := connected_to(the_cid);
+        var some_answered := false;
+        var none_waits := true;
+        var s : stream_id := 4;
+        while s < 60 {
+            if ~stream_reset(the_cid,s) {
+                if stream_finished(the_cid,s) {
+                    some_answered := true
+                } else {
+                    if request_sent(s) {
+                        none_waits := false
+                    }
+                }
+            };
+            # This request is still to become a frame
+            if stream_length(peer,s) < stream_app_data_end(peer,s) {
+                none_waits := false
+            };
+            s := s + 4
+        };
+        var all_reset := every_request_was_reset;
+        if none_waits & (some_answered | all_reset) {
+            done_waiting := true;
+            call request_test_end
+        }
+    }
+}
+
+after frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {
+    if _generating & (e ~= quic_packet_type.zero_rtt | (zero_rtt_allowed & ~zero_rtt_sent)) {
+        request_sent(f.id) := true
+    };
+    call end_when_answered
+}
+
+after frame.rst_stream.handle(f:frame.rst_stream,scid:cid,dcid:cid) {
+    call end_when_answered
+}
+
+after frame.handshake_done.handle {
+    call end_when_answered
+}
+
+after frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
+    if ~_generating {
+        closing_code := f.err_code;
+        closed_by_application := false
+    }
+}
+
+after frame.application_close.handle(f:frame.application_close,scid:cid,dcid:cid) {
+    if ~_generating {
+        closing_code := f.err_code;
+        closed_by_application := true
+    }
+}
+
+# Every frame of the packet has been handled by now, those after the close too.
+
+after packet_event {
+    if connection_closed {
+        server_closed := true;
+        call request_test_end
+    }
+}

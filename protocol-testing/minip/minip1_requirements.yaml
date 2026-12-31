@@ -1,8 +1,9 @@
+# MiniP is PANTHER's own demonstration protocol. No standard describes it; this rule is PANTHER's own.
 rfc: MINIP-1
 requirements:
   'minip1:2.1':
     text: >-
-      A peer that has sent a `ping` frame and received no `ping` frame in reply
+      A peer that has sent a `ping` frame and received no `pong` frame in reply
       within the keepalive interval MUST treat the connection as failed and stop
       sending.
     section: '2.1'

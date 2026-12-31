@@ -155,10 +155,9 @@ the classes declared in the header, and auxiliary functions.
     static int tls_client_save_ticket_cb(ptls_save_ticket_t* save_ticket_ctx,ptls_t* tls, ptls_iovec_t input)
     {
         int ret = 0;
-        std::cerr << "tls_client_save_ticket_cb\n" << input.len << "\n" << input.base  << "\n";
-        // for(int i = 0; i < input.len; i++)
-        //     std::cerr << input.base[i];
-        // std::cerr << "\n";
+        // Only the length, here and where the ticket is read again: it ends with the
+        // resumption secret, and stderr is kept as a log.
+        std::cerr << "tls_client_save_ticket_cb\n" << input.len << "\n";
         const char* env_p = std::getenv("TEST_IMPL");
         int m = 0;
         bool is_quiche = false;
@@ -530,9 +529,7 @@ define PTLS_HANDSHAKE_HEADER_SIZE 4
         std::cerr << "vec_to_ptls_iovec " << std::dec << size << std::endl;
         for(int i = 0; i < size; i++) {
             res.base[i] = vec[i];
-            std::cerr << res.base[i];
         }
-        std::cerr <<  std::endl;
         //std::copy(std::begin(vec),std::end(vec),res.base);
         res.len = size;
     }
@@ -736,17 +733,6 @@ define PTLS_HANDSHAKE_HEADER_SIZE 4
     }
 
 
-    void printt(unsigned char *byte_array, int byte_array_size)
-    {
-        int i = 0;
-        fprintf(stderr,"%s","0x");
-        for(; i < byte_array_size; i++)
-        {
-            fprintf(stderr,"%02x ", byte_array[i]);
-        }
-        fprintf(stderr,"%s","\n");
-    }
-
     void get_session_ticket(uint8_t* secret, int size)  {
             const char * session_file = getenv("SESSION_TICKET_FILE");
             FILE *fp;
@@ -759,23 +745,19 @@ define PTLS_HANDSHAKE_HEADER_SIZE 4
                 fclose(fp);
                 bool is_error = false;
                 if(line != NULL) {
-                    std::cerr << "get_session_ticket 1 " << line << std::endl;
                     std::cerr << "get_session_ticket hex_len " << size << std::endl;
                     int sizze = convert(line, secret, size*2+1);
                     if (sizze < 0)
                     {
-                        fprintf(stderr,"Failed to convert '%s'\n", line);
-                        printt(secret, sizze);
+                        fprintf(stderr,"Failed to convert the session ticket's %zd characters\n", read);
                     }
                     else if (sizze == 0)
                     {
-                        fprintf(stderr,"Nothing to convert for '%s'\n", line);
-                        printt(secret, sizze);
+                        fprintf(stderr,"Nothing to convert in the session ticket's %zd characters\n", read);
                     }
                     else
                     {
-                        fprintf(stderr,"%s","OK OK\n");
-                        printt(secret, sizze);
+                        fprintf(stderr,"OK OK %d\n", sizze);
                     }
                 }
             }
@@ -792,7 +774,6 @@ define PTLS_HANDSHAKE_HEADER_SIZE 4
                 read = getline(&line, &len, fp);
                 fclose(fp);
                 if(line != NULL) {
-                    std::cerr << "get_session_ticket_size " << line << std::endl;
                     int hex_len = (strnlen(line,2000))/2; //strnlen(line,300)-1
                     std::cerr << "get_session_ticket_size " << hex_len << std::endl;
                     return hex_len;
@@ -1175,11 +1156,14 @@ close the socket
         if(const char* env_p = std::getenv("TEST_IMPL")) {
             std::cerr << "TEST_IMPL " << env_p << std::endl;
             std::cerr << "is_server " << is_server << std::endl;
-            if(strncmp(env_p,"quic-go",10) == 0
-                || strncmp(env_p,"quiche",10) == 0
-                   || strncmp(env_p,"lsquic",10) == 0
-                   || strncmp(env_p,"quinn",10) == 0
-                      || strncmp(env_p,"aioquic",10) == 0) //TODO ask why sometime ALPN needed
+            // TEST_IMPL joins the names of the tested programs with commas
+            bool confirm_alpn = false;
+            std::istringstream names(env_p);
+            for (std::string name; std::getline(names, name, ',');)
+                if (name == "quic_go" || name == "quic-go" || name == "quiche"
+                    || name == "lsquic" || name == "quinn" || name == "aioquic")
+                    confirm_alpn = true;
+            if (confirm_alpn) //TODO ask why sometime ALPN needed
                 if (is_server) { // && false
                         std::cerr << "ptls_set_negotiated_protocol"  << std::endl;
                         ptls_set_negotiated_protocol(session,
@@ -1397,7 +1381,6 @@ close the socket
 
         if (ticket_psk.base != NULL && !is_server) {
             std::cerr << "ticket_psk "  <<  ticket_psk.len << "\n";
-            //std::cerr << "ticket_psk "  <<  ticket_psk.base << "\n";
             handshake_properties->client.session_ticket.base = ticket_psk.base;
             handshake_properties->client.session_ticket.len = ticket_psk.len;
             size_t m = 0xFFFFFFFF;  //0xFFFFFFFF
@@ -2135,6 +2118,11 @@ lower.recv is called with data received from the peer on the lower interface.
 ```
     implement lower.recv(c:cid,data:bytes,lev:lower.level) {
         <<< impure
+        // find adds no entry for an unknown cid, as operator[] would
+        if (`cid_map`.find(c) == `cid_map`.end()) {
+            std::cerr << "lower.recv: no connection for cid " << c << ", chunk dropped" << std::endl;
+            return;
+        }
         picotls_connection *s = `cid_map`[c];
         std::cerr << "lower.recv   s "   << s << "\n";
         std::vector<char> &input = s->input;
@@ -2144,7 +2132,11 @@ lower.recv is called with data received from the peer on the lower interface.
         // TODO: make the epoch a parameter of this call
         // For now, we assume that the epochs come in order
         size_t in_epoch = ptls_get_read_epoch(s->gs);
-        picotls_do_handshake(s,in_epoch,&(s->input[0]),s->input.size());
+        if (!s->input.empty()) {
+            picotls_do_handshake(s,in_epoch,&(s->input[0]),s->input.size());
+        } else {
+            std::cerr << "lower.recv: no handshake bytes, picotls not called" << std::endl;
+        }
         s->input.clear();
         >>>
     }

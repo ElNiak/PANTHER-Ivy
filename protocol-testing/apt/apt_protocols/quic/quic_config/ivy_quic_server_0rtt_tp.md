@@ -52,7 +52,7 @@ if client_non_zero_scil {
     tp.transport_parameters := tp.transport_parameters.append(acid);
 
     var max_streams_uni : initial_max_stream_id_uni; #TODO update v29
-    max_streams_uni.stream_id_16 := random_stream_id(4,0xFFFFFFF); # TODO
+    max_streams_uni.stream_id_16 := initial_max_stream_id_uni_server_0rtt;
     tp.transport_parameters := tp.transport_parameters.append(max_streams_uni);
 
     var max_ack_dela : max_ack_delay; #TODO update rfc9000

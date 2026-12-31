@@ -24,7 +24,10 @@ from .._shared import (  # relative import: api/ -> parent package -> _shared.py
     classify_endpoint_type,
     detect_role,
     determine_verdict,
+    is_unset_seed,
     oppose_role,
+    pick_seed,
+    seed_warning,
 )
 
 __all__ = [
@@ -43,5 +46,8 @@ __all__ = [
     "classify_endpoint_type",
     "detect_role",
     "determine_verdict",
+    "is_unset_seed",
     "oppose_role",
+    "pick_seed",
+    "seed_warning",
 ]

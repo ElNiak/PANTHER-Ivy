@@ -1,0 +1,247 @@
+#lang ivy1.7
+
+# End the early-data test of a client, and say what was missing when its run shows
+# nothing. The tester is the server. quic_client_test_0rtt and its twin with
+# NEW_TOKEN include this file, and so does quic_client_test_0rtt_invalid, which has its
+# own words for most causes. ivy_quic_client_ends_when_answered is the like rule for
+# the test of a server.
+#
+# The test ends when the client has closed the connection, or when all of this
+# holds:
+# - the client finished the handshake;
+# - at least one of its requests was answered, and none waits for an answer;
+# - the tester has nothing left to send: HANDSHAKE_DONE and the session ticket,
+#   which the client needs for early data in a later connection, went out.
+#
+# A request is a bidirectional stream that the client opened. It waits until the
+# client has ended it and the 1-RTT packet with the end of the tester's answer went
+# out; the client may already have given up by then. The tester knows only of requests
+# that it has read: one whose packets were lost is not waited for. A one-way stream
+# gets no answer, so it is no request. A request that the client cancels is not waited
+# for, and does not count as answered, even if an answer went out. With RESET_STREAM
+# the client takes back what it sent, and with STOP_SENDING it refuses the answer: "A
+# STOP_SENDING frame requests that the receiving endpoint send a RESET_STREAM frame."
+# [rfc9000:3.5]
+#
+# Early data counts as arrived only with a STREAM frame. A 0-RTT packet that holds
+# other frames alone, such as a RESET_STREAM, a MAX_DATA or a PING, is read and checked
+# as well, but brings no request.
+#
+# Whether a client stays open is known only when the time is up. PANTHER runs the
+# tester under `timeout`. Its SIGTERM ends the test here too, so that `_finalize`
+# still runs and says what was missing.
+
+relation early_data_arrived
+relation client_finished
+relation client_closed
+relation closed_with_error
+relation request_made(S:stream_id)
+relation request_ended(S:stream_id)
+relation request_cancelled(S:stream_id)
+relation answer_ended(S:stream_id)
+var last_request : stream_id
+relation cause_said
+
+# What look_at_requests found after the last packet
+relation some_answered
+relation some_cancelled
+relation some_waits
+
+after init {
+    early_data_arrived := false;
+    client_finished := false;
+    client_closed := false;
+    closed_with_error := false;
+    request_made(S) := false;
+    request_ended(S) := false;
+    request_cancelled(S) := false;
+    answer_ended(S) := false;
+    last_request := 0;
+    cause_said := false;
+    some_answered := false;
+    some_cancelled := false;
+    some_waits := false;
+    call end_test_at_the_time_limit
+}
+
+action request_test_end = {
+    <<<
+    __ivy_request_end();
+    >>>
+}
+
+# A tester that has not stopped ten seconds later, in a long solver call for
+# example, is killed.
+
+action end_test_at_the_time_limit = {
+    <<<
+    signal(SIGTERM, [](int) {
+        __ivy_request_end();
+        signal(SIGALRM, SIG_DFL);
+        alarm(10);
+    });
+    >>>
+}
+
+# "A server MUST NOT process incoming 1-RTT protected packets before the TLS
+# handshake is complete." [rfc9001:5.7] The tester's TLS layer has no key for such a
+# packet until then, so the first one that it could read shows that the client
+# finished the handshake.
+
+after tls_keys_established_event(scid:cid,e:quic_packet_type) {
+    if scid ~= the_cid & e = quic_packet_type.one_rtt {
+        client_finished := true
+    }
+}
+
+action note_request(id:stream_id) = {
+    if get_stream_role(id) = role.client & get_stream_kind(id) = bidir {
+        request_made(id) := true;
+        some_waits := true;
+        if id > last_request {
+            last_request := id
+        }
+    }
+}
+
+after frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {
+    if ~_generating {
+        if e = quic_packet_type.zero_rtt {
+            early_data_arrived := true
+        };
+        call note_request(f.id);
+        if f.fin {
+            request_ended(f.id) := true
+        }
+    } else if f.fin & e = quic_packet_type.one_rtt {
+        answer_ended(f.id) := true
+    }
+}
+
+after frame.rst_stream.handle(f:frame.rst_stream,scid:cid,dcid:cid) {
+    if ~_generating {
+        call note_request(f.id);
+        request_cancelled(f.id) := true
+    }
+}
+
+after frame.stop_sending.handle(f:frame.stop_sending,scid:cid,dcid:cid) {
+    if ~_generating {
+        call note_request(f.id);
+        request_cancelled(f.id) := true
+    }
+}
+
+after frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid,e:quic_packet_type) {
+    if ~_generating {
+        client_closed := true;
+        if ~replaces_application_close(f.err_code,e) {
+            closed_with_error := f.err_code ~= 0
+        }
+    }
+}
+
+# The application's code is no error of QUIC [rfc9000:20.2], so this close counts as
+# one without an error, whatever the code is. So does the frame that replaces it in an
+# Initial or Handshake packet, above.
+
+after frame.application_close.handle(f:frame.application_close,scid:cid,dcid:cid) {
+    if ~_generating {
+        client_closed := true
+    }
+}
+
+action look_at_requests = {
+    some_answered := false;
+    some_cancelled := false;
+    some_waits := false;
+    # The IDs of the client's bidirectional streams are the multiples of 4
+    var s : stream_id := 0;
+    while s <= last_request {
+        if request_made(s) {
+            if request_cancelled(s) {
+                some_cancelled := true
+            } else if request_ended(s) & answer_ended(s) {
+                some_answered := true
+            } else {
+                some_waits := true
+            }
+        };
+        s := s + 4
+    }
+}
+
+after packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
+    # An answer that is still a queued frame has not been sent
+    if num_queued_frames(the_cid) = 0 {
+        call look_at_requests;
+        var ticket_sent := crypto_length(the_cid,quic_packet_type.one_rtt) = crypto_data_end(the_cid,quic_packet_type.one_rtt);
+        if some_answered & ~some_waits & client_finished & handshake_done_send & ticket_sent {
+            call request_test_end
+        }
+    };
+    if client_closed {
+        call request_test_end
+    }
+}
+
+# A client, or its application, may close the connection in a 0-RTT packet.
+
+after packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_0rtt) {
+    if client_closed {
+        call request_test_end
+    }
+}
+
+# The causes of an inconclusive run, and the words for each in the same order.
+
+object missing = {
+    type this = {early_data, handshake, clean_close, answer, kept_request, request}
+}
+
+action say_missing(what:missing) = {
+    <<<
+    static const char *const words[] = {
+        "no early request arrived that the tester could read",
+        "no packet arrived that shows the handshake finished",
+        "the client closed the connection with an error",
+        "the run ended before every request was finished and answered",
+        "the client cancelled every request and did not close the connection",
+        "the client made no request to answer and did not close the connection"};
+    __ivy_out << "test_inconclusive(" << words[what] << ")" << std::endl;
+    >>>
+}
+
+after say_missing(what:missing) {
+    cause_said := true
+}
+
+# The tests call this from `_finalize`. No sentence of the standard asks a client for
+# early data, for a request or to stay, so a run in which one of these is missing is
+# inconclusive and no violation. The first cause that fits is said. The tester cannot
+# read early data that its own TLS layer refused, for example because it had sent the
+# session ticket more than ten seconds after making it.
+#
+# `_finalize` also runs while the client's close is being handled, before
+# `client_closed` is set. The test ends right after that packet, and then this says it.
+# A client may send its close again, so the cause is said once.
+
+action say_what_was_missing = {
+    if ~cause_said & (client_closed | ~connection_closed) {
+        if ~early_data_arrived {
+            call say_missing(missing.early_data)
+        } else if ~client_finished {
+            call say_missing(missing.handshake)
+        } else if closed_with_error {
+            call say_missing(missing.clean_close)
+        } else if ~client_closed {
+            if some_waits {
+                call say_missing(missing.answer)
+            } else if ~some_answered & some_cancelled {
+                call say_missing(missing.kept_request)
+            } else if ~some_answered {
+                call say_missing(missing.request)
+            }
+        }
+    }
+}

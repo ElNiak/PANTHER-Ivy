@@ -163,6 +163,24 @@ RUN python3.10 -m pip install pexpect \
     pydot \
     progressbar2
 
+# Two BabbleSim libraries for simulated radio devices; no shipped model uses them yet.
+ARG BSIM_BASE_COMMIT=b40fdb2f98409a3c3b596f1595e50e39b78491d9
+RUN git clone --quiet https://github.com/BabbleSim/base.git /tmp/bsim_base && \
+    git -C /tmp/bsim_base checkout --quiet "${BSIM_BASE_COMMIT}" && \
+    mkdir -p /tmp/bsim_obj && cd /tmp/bsim_base && \
+    for f in libUtilv1/src/*.c; do \
+        gcc -std=gnu99 -fPIC -O2 -I libUtilv1/src -c "$f" \
+            -o "/tmp/bsim_obj/u_$(basename "$f" .c).o" || exit 1; \
+    done && \
+    for f in libPhyComv1/src/*.c; do \
+        gcc -std=gnu99 -fPIC -O2 -I libUtilv1/src -I libPhyComv1/src -c "$f" \
+            -o "/tmp/bsim_obj/p_$(basename "$f" .c).o" || exit 1; \
+    done && \
+    ar rcs /usr/local/lib/libUtilv1.a /tmp/bsim_obj/u_*.o && \
+    ar rcs /usr/local/lib/libPhyComv1.a /tmp/bsim_obj/p_*.o && \
+    cp libUtilv1/src/*.h libPhyComv1/src/*.h /usr/local/include/ && \
+    cd / && rm -rf /tmp/bsim_base /tmp/bsim_obj
+
 # =============================================================================
 # STAGE 2: Z3-BUILDER - Isolated Z3 compilation
 # Only rebuilds when submodules/z3/, patches/, or build_submodules.py change.

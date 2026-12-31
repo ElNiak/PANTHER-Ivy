@@ -141,7 +141,7 @@ object quic_deser_short_enc_client = {}
                 } else {
                     dcil = dcid_h_client; //dcil_long
                 }
-		        getn(res,(dcil));
+		        quic_read_cid(*this,res,dcil);
                 std::cerr << "dstID res " << res << "\n";
                 data_remaining = inp.size() - pos;
                 state = quic_s_payload;

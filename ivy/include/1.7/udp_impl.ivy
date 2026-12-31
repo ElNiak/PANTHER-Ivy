@@ -147,6 +147,15 @@ module udp_impl(host,pkt,ser,des) = {
             : udp_task(my_id, sock, cb, ivy) {
         }
 
+        // A tester that repeats its test deletes its readers after each repeat but
+        // the last. The next repeat binds the same ports, so the socket is closed
+        // here, unless read() has closed it already.
+
+        virtual ~udp_reader() {
+            if (sock >= 0)
+                ::close(sock);
+        }
+
         // This is called in a loop by the task thread.
 
         virtual void read() {

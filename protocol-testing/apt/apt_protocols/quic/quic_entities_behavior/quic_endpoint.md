@@ -297,9 +297,12 @@ if rnum = lost_pkt_num {
                             var is_pad := is_padding_packet(res.payload); # For picoquic  client
                             if is_pad { #is_pad | is_rand_pad
                                 call padding_packet_event(host,src,dst,ppkt);
-                            } else if tt = 0x10  & ~(bversion = 0) {
+                            } else if is_long & tt = 0x10  & ~(bversion = 0) {
 ```
 for client test, 0rtt packet
+A short header has no type and no version: of these two bits
+one is the spin bit and the other is encrypted, and the
+destination ID begins where the version would be.
 ```
                                 call tls_client_0rtt_response(src,dst,res.data);
                             } else {

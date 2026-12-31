@@ -371,11 +371,11 @@ around packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet_
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if queued_ack_eliciting(scid) {
        ack_credit(dcid) := ack_credit(dcid) + 1;

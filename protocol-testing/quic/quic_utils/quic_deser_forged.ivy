@@ -99,7 +99,7 @@ object quic_deser_forged = {}
                 } else {
                     dcil = dcid_mim; //dcil_long
                 }
-		        getn(res,(dcil));
+		        quic_read_cid(*this,res,dcil);
                 std::cerr << "dstID res " << res << "\n";
                 state = quic_s_scid;
             }
@@ -120,7 +120,7 @@ object quic_deser_forged = {}
                 } else {
                     scil = 0;
                 }
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 /*if(scil != 8) { //tricks
                 tls_field_bytes_map["scid"] = scil;
                 }*/

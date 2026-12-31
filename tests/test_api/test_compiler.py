@@ -265,9 +265,10 @@ class TestPostCompileCommands:
             ivy_include_dir="/opt/ivy/include/1.7",
         )
         cmds = result.compile_commands.commands
-        # First command is ivyc, remaining are copy commands
+        # First command is ivyc, after it deleted its older files; remaining are
+        # copy commands
         assert len(cmds) == 4
-        assert cmds[0].startswith("ivyc")
+        assert " && ivyc " in cmds[0]
         assert "cp" in cmds[1]
         assert "quic_server_test_stream" in cmds[1]
         assert "build/" in cmds[1]

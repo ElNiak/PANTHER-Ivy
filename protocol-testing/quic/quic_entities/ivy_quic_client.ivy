@@ -36,7 +36,8 @@ after init {
 
 # instance second_client : quic_endpoint(endpoint_id.client_alt)
 
-instance second_client : quic_endpoint.client_ep(client_addr,client_port) # second_client_ep
+# The second client has a socket of its own, so it cannot share the first one's port.
+instance second_client : quic_endpoint.client_ep(client_addr,client_port_alt) # second_client_ep
 
 # after init {
 #     call second_client.initialization(client_addr,client_port);

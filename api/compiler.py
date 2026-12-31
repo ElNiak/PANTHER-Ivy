@@ -1,5 +1,6 @@
 """Compiler API: generate ivyc compilation commands and parse output."""
 import re
+import shlex
 from pathlib import Path
 from typing import List, Optional
 
@@ -53,6 +54,42 @@ def _detect_ivy_include_dir() -> str:
     return _DEFAULT_DOCKER_IVY_INCLUDE_DIR
 
 
+def _written(name: str) -> str:
+    """Return where ivyc writes a file, as the shell in ivyc's folder sees it.
+
+    ivyc writes in the folder it runs in, which is not always the include folder
+    that was looked for, or in the ``build`` folder there when there is one.
+
+    Args:
+        name: The file's name.
+
+    Returns:
+        The file's path, relative to that folder.
+    """
+    return f'"$([ -d build ] && echo build || echo .)"/{shlex.quote(name)}'
+
+
+def _copy_command(name: str, build_dir: str, required: bool) -> str:
+    """Return the command that copies one of ivyc's files to the build folder.
+
+    It runs in the folder that ivyc ran in.
+
+    Args:
+        name: The file's name.
+        build_dir: The folder to copy it to.
+        required: Whether a file that is not there is a failure.
+
+    Returns:
+        The command. It fails, with cp's message, when the copy does. A file
+        that lies in the build folder already is not copied onto itself.
+    """
+    written = _written(name)
+    folder = shlex.quote(build_dir)
+    there = f"{folder}/{shlex.quote(name)}"
+    copy = f"[ {written} -ef {there} ] || cp {written} {folder}/"
+    return copy if required else f"[ ! -e {written} ] || {copy}"
+
+
 def generate_compile_commands(
     ivy_file: Path,
     protocol: Optional[str] = None,
@@ -71,7 +108,7 @@ def generate_compile_commands(
     Args:
         ivy_file: Path to the .ivy source file.
         protocol: Protocol name. Auto-detected from path if None.
-        version: Protocol version. Auto-detected if None.
+        version: Not used: a test is compiled the same way for every version.
         build_mode: Z3 build mode ("", "debug-asan", "rel-lto", "release-static-pgo").
         test_iters: Internal Ivy test iterations (default 300).
         base_path: Base protocol-testing path. Required (no default).
@@ -80,7 +117,13 @@ def generate_compile_commands(
             auto-detected from installed package (native).
 
     Returns:
-        CompileResult with setup and compilation commands.
+        CompileResult with setup and compilation commands. The setup makes the
+        build folder and takes the test's older program out of it. The compilation
+        is ivyc, the copy of the program to the build folder, and the copies of
+        the two source files. The command of ivyc first deletes the three files of
+        an earlier run where ivyc writes, so that none is copied as new. A copy
+        that fails is a failed compilation; so is a program that is not there, but
+        not a source file.
 
     Raises:
         ValueError: If protocol cannot be determined or base_path is None.
@@ -92,8 +135,6 @@ def generate_compile_commands(
     if protocol is None:
         detected = detect_from_path(ivy_file)
         protocol = str(detected["protocol"])
-        if version is None and "version" in detected:
-            version = str(detected["version"])
 
     test_name = Path(ivy_file).stem
 
@@ -104,9 +145,13 @@ def generate_compile_commands(
     if ivy_include_dir is None:
         ivy_include_dir = _detect_ivy_include_dir()
 
-    # Setup commands: ensure build directory exists
+    # Setup commands: ensure build directory exists, without the test's older
+    # program: when the compile fails, nothing is left that could run in its place
     setup = CommandResult(
-        commands=[f"mkdir -p {build_dir}"],
+        commands=[
+            f"mkdir -p {shlex.quote(build_dir)}",
+            f"rm -f {shlex.quote(build_dir)}/{shlex.quote(test_name)}",
+        ],
         environment={},
         working_dir=protocol_dir,
     )
@@ -119,17 +164,16 @@ def generate_compile_commands(
 
     # Compile command: mirrors _build_test_compilation_commands()
     # from ivy_command_mixin.py:583 — ivyc runs from Ivy include dir
+    names = (test_name, f"{test_name}.cpp", f"{test_name}.h")
     ivyc_cmd = (
+        f"rm -f {' '.join(_written(name) for name in names)} && "
         f"ivyc show_compiled=false trace=false target=test "
-        f"test_iters={test_iters} {test_name}.ivy"
+        f"test_iters={test_iters} {shlex.quote(f'{test_name}.ivy')}"
     )
 
     # Post-compile: copy binary + generated files to build dir
-    # Mirrors ivy_command_mixin.py:589-593
     post_compile_cmds = [
-        f"cp {ivy_include_dir}/{test_name} {build_dir}/ 2>/dev/null || true",
-        f"cp {ivy_include_dir}/{test_name}.cpp {build_dir}/ 2>/dev/null || true",
-        f"cp {ivy_include_dir}/{test_name}.h {build_dir}/ 2>/dev/null || true",
+        _copy_command(name, build_dir, required=name == test_name) for name in names
     ]
 
     compile_cmds = CommandResult(

@@ -39,7 +39,7 @@ Remove the following to test this client behavior.
     tp.transport_parameters := tp.transport_parameters.append(imsib);
 
     var icid : initial_source_connection_id; #update v29
-    icid.scid := 0x1;
+    icid.scid := the_cid;
     tp.transport_parameters := tp.transport_parameters.append(icid);
     var odci : original_destination_connection_id; #update v29
     odci.dcid := client_initial_dcid;

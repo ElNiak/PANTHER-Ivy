@@ -1,4 +1,5 @@
 """Tests for panther_ivy runner API."""
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,81 @@ class TestGenerateTestCommands:
         )
         run_cmd = " ".join(result.run_commands.commands)
         assert "seed=42" in run_cmd
+
+    @pytest.mark.parametrize("seed", [None, 0])
+    def test_a_quic_test_without_a_seed_gets_a_new_one(self, seed, capsys):
+        def generate():
+            """Return the seed of a new command, which stderr alone must name."""
+            capsys.readouterr()
+            result = generate_test_commands(
+                ivy_file=Path(
+                    "protocol-testing/quic/quic_tests/quic_server_test_stream.ivy"
+                ),
+                protocol="quic",
+                seed=seed,
+                base_path=self.BASE_PATH,
+            )
+            [command] = result.run_commands.commands
+            number = int(command.split("seed=")[1])
+            written = capsys.readouterr()
+            assert written.out == ""
+            assert written.err == (
+                f"quic_server_test_stream runs with the new random seed {number}\n"
+            )
+            return number
+
+        first, second = generate(), generate()
+        assert 1 <= first <= 2**31 - 1
+        assert first != second
+
+    @pytest.mark.parametrize(
+        ("seed", "warned"), [(1, False), (2**31 - 1, False), (-5, True), (2**31, True)]
+    )
+    def test_a_set_seed_is_passed_on_with_a_warning_when_it_is_out_of_range(
+        self, seed, warned, capsys
+    ):
+        result = generate_test_commands(
+            ivy_file=Path(
+                "protocol-testing/quic/quic_tests/quic_server_test_stream.ivy"
+            ),
+            protocol="quic",
+            seed=seed,
+            base_path=self.BASE_PATH,
+        )
+        written = capsys.readouterr()
+
+        [command] = result.run_commands.commands
+        assert command.endswith(f" seed={seed}")
+        assert written.out == ""
+        assert written.err.startswith("warning: ") is warned
+        assert (f"'{seed}'" in written.err) is warned
+
+    @pytest.mark.parametrize("seed", [None, -5])
+    def test_without_a_stderr_no_line_goes_to_stdout(self, seed, capsys, monkeypatch):
+        monkeypatch.setattr(sys, "stderr", None)
+        result = generate_test_commands(
+            ivy_file=Path(
+                "protocol-testing/quic/quic_tests/quic_server_test_stream.ivy"
+            ),
+            protocol="quic",
+            seed=seed,
+            base_path=self.BASE_PATH,
+        )
+
+        assert "seed=" in result.run_commands.commands[0]
+        assert capsys.readouterr().out == ""
+
+    @pytest.mark.parametrize(("seed", "expected"), [(None, []), (0, ["seed=0"])])
+    def test_another_protocols_test_keeps_its_seed(self, seed, expected, capsys):
+        result = generate_test_commands(
+            ivy_file=Path("protocol-testing/minip/minip_tests/minip_test.ivy"),
+            protocol="minip",
+            seed=seed,
+            base_path=self.BASE_PATH,
+        )
+        [command] = result.run_commands.commands
+        assert [word for word in command.split() if "seed" in word] == expected
+        assert capsys.readouterr().err == ""
 
     def test_test_commands_with_iterations(self):
         result = generate_test_commands(
@@ -210,3 +286,23 @@ class TestParseTestOutputFailedGeneratorGuard:
         assert result["verdict"] == "INCONCLUSIVE"
         assert "generator guard failed" in result["details"]
         assert "line 48" in result["details"]
+
+
+class TestParseTestOutputInconclusiveMarker:
+    """A BLE run's ``test_inconclusive(<cause>)`` reaches the caller with its cause."""
+
+    STDOUT = (
+        "< att_exchange_mtu_rsp(0x0040,{mtu:0x00f7})\n"
+        "test_inconclusive(target_refused(opcode=0x02,error=0x06))\n"
+    )
+
+    def test_the_marker_is_inconclusive_and_its_details_are_the_cause(self):
+        result = parse_test_output(self.STDOUT)
+        assert result["passed"] is False
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert result["details"] == "target_refused(opcode=0x02,error=0x06)"
+
+    def test_the_api_reexport_grades_the_marker(self):
+        result = determine_verdict("test_inconclusive(link_never_up)\n", "")
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert result["details"] == ["link_never_up"]

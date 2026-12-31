@@ -1,4 +1,8 @@
 
+NOT USABLE YET: the tester never sends the frame that should provoke the error.
+This file asks for a CRYPTO frame of length 0, and ivy_quic_client_behavior for one
+that is longer than 0.
+
 ```
 include order
 include quic_infer
@@ -41,17 +45,18 @@ before frame.crypto.handle(f:frame.crypto,scid:cid,dcid:cid,e:quic_packet_type) 
     }
 }
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes CRYPTO_BUFFER_EXCEEDED or FRAME_ENCODING_ERROR.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0xd) | error_fits(ec,0x7) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_crypto_buffer_exceeded | is_frame_encoding_error
     }
 }
 
@@ -99,7 +104,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_crypto_buffer_exceeded | is_frame_encoding_error;
+    require ~is_no_error;
 }
 ```

@@ -470,7 +470,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 }
                 else if (tag == 6) {
                     frame_type = 0x07;
-                    state = quic_s_retry_token_length;  // new_token TODOODO
+                    state = quic_crypto_length;  // new token equivalent to this
                 }
                 else if (tag == 7) {
 		            frame_type = 0x08;
@@ -487,11 +487,11 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 }
                 else if (tag == 10) {
                     state = quic_reset_stream_id; // max_stream_id state equivalent to this
-                    frame_type = 0x13;
+                    frame_type = 0x12;
                 }
                 else if (tag == 11) {
                     state = quic_reset_stream_id; // max_stream_id state equivalent to this
-                    frame_type = 0x12;
+                    frame_type = 0x13;
                 }
                 else if (tag == 12) {
                     state = quic_reset_final_offset;

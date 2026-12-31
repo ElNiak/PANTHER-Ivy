@@ -1,0 +1,136 @@
+#lang ivy1.7
+
+# The tests that open a stream beyond the peer's limit include this file.
+#
+# "Endpoints MUST NOT exceed the limit set by their peer. An endpoint that receives a frame
+# with a stream ID exceeding the limit it has sent MUST treat this as a connection error of
+# type STREAM_LIMIT_ERROR; see Section 11 for details on error handling." [rfc9000:4.6]
+#
+# The limit counts streams, and the numbers of one kind go up by four. So the first
+# bidirectional stream beyond a limit of N has the number 4*N when a client opens it, and
+# 4*N+1 when a server does. The tester opens this stream and no other one.
+
+var stream_beyond : stream_id
+var has_stream_beyond : bool
+
+after init {
+    has_stream_beyond := false;
+}
+
+# When a packet of the peer raises the limit, the tester takes the next stream beyond it.
+# With a limit of 16384 or more it takes none: a number has 16 bits here.
+
+after packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
+    if ~_generating & connected(the_cid) & established_1rtt_keys(the_cid) & ~connection_closed {
+        call take_a_stream_beyond
+    };
+    if _generating & pkt.ptype = quic_packet_type.one_rtt {
+        call note_the_streams(pkt.payload,pkt.seq_num)
+    }
+}
+
+action take_a_stream_beyond = {
+    var peer := connected_to(the_cid);
+    var tp := trans_params(peer);
+    # "If this parameter is absent or zero, the peer cannot open bidirectional streams until
+    # a MAX_STREAMS frame is sent." [rfc9000:18.2]
+    var count := initial_max_stream_id_bidi.value(tp).stream_id_16 if initial_max_stream_id_bidi.is_set(tp) else 0;
+    if max_stream_set(peer,bidir) & max_stream(peer,bidir) > count {
+        count := max_stream(peer,bidir)
+    };
+    if ~has_stream_beyond | stream_beyond / 4 < count {
+        has_stream_beyond := count < 0x4000;
+        if has_stream_beyond {
+            stream_beyond := count * 4;
+            if ~is_client(the_cid) {
+                stream_beyond := stream_beyond + 1
+            };
+            var data := stream_data.empty;
+            data := data.append(0x2a);
+            call quic_app_send_event(client.ep,server.ep,peer,stream_beyond,data,0,true);
+        }
+    }
+}
+
+before quic_frame.stream.handle(f:quic_frame.stream,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num, src:ip.endpoint) {
+    if _generating {
+        require has_stream_beyond & f.id = stream_beyond;
+    }
+}
+
+# Only the tester may open it.
+
+after stream_id_allowed(dcid:cid,id:stream_id,e:quic_packet_type) returns (ok:bool) {
+    ok := ok | has_stream_beyond & dcid = connected_to(the_cid) & id = stream_beyond
+}
+
+# The stream counts from the moment when the tester makes its frame. So a close that comes
+# while the frame is still on its way can pass.
+
+action opened_a_stream_beyond returns (yes:bool) = {
+    yes := has_stream_beyond & stream_seen(the_cid,stream_beyond)
+}
+
+# The run may end before the peer has read the frame, and then no error is missing. "A
+# packet MUST NOT be acknowledged until packet protection has been successfully removed
+# and all frames contained in the packet have been processed." [rfc9000:13.1] So the peer
+# is to blame only once it acknowledged a packet with the stream. One that closes
+# rightly need not acknowledge such a packet before its close.
+#
+# When the run ends too early, a right peer can still be blamed for a missing error:
+# - It raises its limit, its packet with MAX_STREAMS is lost, and it rightly acknowledges
+#   the stream that the tester opens beyond the old limit. The run ends before the tester
+#   has the new limit. This was seen.
+# - It acknowledges the stream in one packet and closes in the next one, and the run ends
+#   between the two. This is reasoned and was not run.
+
+relation stream_was_in(C:cid,S:stream_id,N:pkt_num)
+
+after init {
+    stream_was_in(C,S,N) := false;
+}
+
+action note_the_streams(payload:quic_frame.arr,number:pkt_num) = {
+    var idx := payload.begin;
+    while idx < payload.end {
+        var f := payload.value(idx);
+        if some(sf:quic_frame.stream) f *> sf {
+            stream_was_in(the_cid,sf.id,number) := true;
+        };
+        idx := idx.next
+    }
+}
+
+action peer_read_the_stream_beyond returns (yes:bool) = {
+    yes := false;
+    var number : pkt_num := 0;
+    while number <= last_pkt_num(the_cid,quic_packet_type.one_rtt) {
+        if has_stream_beyond & stream_was_in(the_cid,stream_beyond,number) & acked_pkt(the_cid,quic_packet_type.one_rtt,number) {
+            yes := true
+        };
+        number := number + 1
+    }
+}
+
+# The tests call this from `_finalize`. The peer then did nothing wrong.
+
+action say_when_no_stream_was_beyond = {
+    if is_no_error & ~opened_a_stream_beyond {
+        call say_no_stream_was_beyond
+    };
+    if is_no_error & opened_a_stream_beyond & ~peer_read_the_stream_beyond {
+        call say_the_stream_was_not_read
+    }
+}
+
+action say_no_stream_was_beyond = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester did not open a stream beyond the peer's limit)" << std::endl;
+    >>>
+}
+
+action say_the_stream_was_not_read = {
+    <<<
+    __ivy_out << "test_inconclusive(the peer did not acknowledge the stream beyond its limit)" << std::endl;
+    >>>
+}

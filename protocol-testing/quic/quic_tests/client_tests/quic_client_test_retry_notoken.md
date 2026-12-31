@@ -1,4 +1,9 @@
 
+The Retry packet of this test has no token: "A client MUST discard a Retry packet with a
+zero-length Retry Token field." [rfc9000:17.2.5.2] A client that discards it repeats its
+Initial packet, and the test goes on as if there had been no Retry packet. A client that
+answers it fails.
+
 ```
 include order
 include quic_infer
@@ -49,9 +54,16 @@ Remove the following to test this client behavior.
     odci.dcid := client_initial_dcid ;# the_cid; # client_initial_dcid;
     tp.transport_parameters := tp.transport_parameters.append(odci);
 
-    var retry : retry_source_connection_id; #TODO update v29
-    retry.rcid := client_initial_rcid; # TODO
-    tp.transport_parameters := tp.transport_parameters.append(retry);
+```
+No retry_source_connection_id: a client that discarded the Retry packet has to refuse
+it. "An endpoint MUST treat the following as a connection error of type
+TRANSPORT_PARAMETER_ERROR or PROTOCOL_VIOLATION: * absence of the
+retry_source_connection_id transport parameter from the server after receiving a Retry
+packet, * presence of the retry_source_connection_id transport parameter when no Retry
+packet was received, or * a mismatch between values received from a peer in these
+transport parameters and the value sent in the corresponding Destination or Source
+Connection ID fields of Initial packets." [rfc9000:7.3]
+```
 }
 
 ```
@@ -73,7 +85,7 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
 	    call show_version(initial_version);
     }
     else {
-	    require pkt.long -> (pkt.pversion = 0x00000001 | pkt.pversion = 0xfaceb002);  #version 29
+	    require pkt.long -> (pkt.pversion = initial_version | pkt.pversion = 0xfaceb002);
 	    if pkt.long {
 	    	initial_version := pkt.pversion;
 	    };
@@ -88,7 +100,12 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
             connected(pkt.src_cid) :=  false;
             connected(pkt.dst_cid) :=  false;
         } else {
-            require pkt.ptype = quic_packet_type.initial -> pkt.token = retry_token(client_initial_rcid);
+```
+Only a client that did not discard the Retry packet sends to its identifier: "A
+client sets the Destination Connection ID field of this Initial packet to the
+value from the Source Connection ID field in the Retry packet." [rfc9000:17.2.5.2]
+```
+            require pkt.long -> pkt.dst_cid ~= client_initial_rcid;
         };
 
 	    call show_version(initial_version);
@@ -101,7 +118,11 @@ before packet_event_retry(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_retry)
 ```
 require initial_version ~= 0x00000001;
 ```
-        require ~retry_sent;
+        require ~retry_sent(client_initial_rcid);
+```
+The client's first Initial packet has come. It gives the identifiers used below.
+```
+        require tp_client_set;
         require client.ep.addr ~= 0;  # must have a client address to send to
         require src = server.ep;
         require dst = client.ep;
@@ -135,8 +156,13 @@ require pkt.token.end = 0; # [1] todo
 ```
 require pkt.integrity_token.end = 1; #16 = oveflow
 ```
-        retry_sent := true;
+        retry_sent(client_initial_rcid) := true;
         zero_length_token := true;
+```
+The next Initial packet gives the keys, also when it goes to the client's own first
+identifier. While the mark is set, only one to the Retry packet's identifier does.
+```
+        retry_client_test := false;
     }
 }
 
@@ -175,11 +201,23 @@ We use this action to make some heuristic checks, for example that some
 data was actually received from the server. We can add advice to this
 action with additional checks.
 
+A run without the Retry packet shows nothing about the client, whatever it did.
+
 ```
+action say_no_retry_packet_was_sent = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester sent no Retry packet)" << std::endl;
+    >>>
+}
+
 export action _finalize = {
 ```
 chris TODO
 ```
-    require conn_total_data(the_cid) > 0;
+    if ~retry_sent(client_initial_rcid) {
+        call say_no_retry_packet_was_sent
+    } else {
+        require conn_total_data(the_cid) > 0;
+    }
 }
 ```

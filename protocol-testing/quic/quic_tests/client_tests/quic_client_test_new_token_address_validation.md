@@ -118,6 +118,12 @@ parameters should be selected randomly by some event.
 include ivy_quic_server_standard_tp
 
 ```
+This test provokes FRAME_ENCODING_ERROR.
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x7) }
+
+```
 Generate connection_close frames only for the client.
 
 ```
@@ -125,8 +131,6 @@ before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid)
     if _generating {
         require client.ep.addr ~= 0;
         require scid = the_cid;
-    } else {
-        require is_frame_encoding_error
     }
 }
 
@@ -147,6 +151,7 @@ before frame.new_token.handle(f:frame.new_token,scid:cid,dcid:cid) {
         require client.ep.addr ~= 0;
         require scid = the_cid;
         require f.length = 0;
+        require f.data.end = f.length;
     }
 }
 ```
@@ -189,6 +194,7 @@ export action _finalize = {
 ```
 chris TODO
 ```
-    require conn_total_data(the_cid) > 0;
+    # Only the expected close leaves an error behind: any other one has failed.
+    require ~is_no_error;
 }
 ```

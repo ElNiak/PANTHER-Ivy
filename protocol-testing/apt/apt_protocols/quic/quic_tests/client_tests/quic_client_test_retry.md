@@ -74,7 +74,7 @@ call show_version(initial_version);
 ```
     }
     else {
-	    require pkt.long -> (pkt.pversion = 0x00000001 | pkt.pversion = 0xfaceb002);  #version 29
+	    require pkt.long -> (pkt.pversion = initial_version | pkt.pversion = 0xfaceb002);
 	    if pkt.long {
 	    	initial_version := pkt.pversion;
 	    };
@@ -99,6 +99,10 @@ call show_version(initial_version);
 before packet_event_retry(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet_retry) {
     if _generating {
         require ~retry_sent(client_initial_rcid);
+```
+The client's first Initial packet has come. It gives the identifiers used below.
+```
+        require tp_client_set;
         require client.ep.addr ~= 0;  # must have a client address to send to
         require src = server.ep;
         require dst = client.ep;

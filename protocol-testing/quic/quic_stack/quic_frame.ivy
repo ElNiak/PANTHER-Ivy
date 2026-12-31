@@ -203,18 +203,18 @@ object frame = {
     }
 
     # (0x12)
-    object max_streams = {  # TODO: handle cases of MAX_STREAMS for bidi and uni
+    object max_streams = {  # for bidirectional streams
         # max_streams frames are a variant of frame.
         variant this of frame = struct {
-            id              : stream_id  # maximum stream id
+            id              : stream_id  # how many streams, not a stream's id
         }
     }
 
     # (0x13)
-    object max_streams_bidi = {  # TODO: handle cases of MAX_STREAMS for bidi and uni
+    object max_streams_bidi = {  # for unidirectional streams
         # max_streams frames are a variant of frame.
         variant this of frame = struct {
-            id              : stream_id  # maximum stream id
+            id              : stream_id  # how many streams, not a stream's id
         }
     }
 
@@ -605,7 +605,6 @@ relation is_stream_limit_test
 relation is_crypto_limit_test
 
 #TODO faire all retransmission
-relation stop_sending_in_bad_state
 
 relation newly_acked(S:stream_pos)
 
@@ -647,7 +646,6 @@ after init {
     reset_frame_restransmitted(S) := false;
     count_sdb_frame(I,O) := 0;
     sdb_frame_restransmitted(S) := false;
-    stop_sending_in_bad_state := false;
     first_ack_freq_received := true;
     last_ack_freq_seq(C) := 0;
     connection_closed := false;
@@ -956,11 +954,25 @@ object frame = { # TODO cleanup
             #     require num_queued_frames_rtt(scid) > 0 -> e = queued_level_rtt(scid); # TODO
             # };
 
-            if (~zero_rtt_allowed | zero_rtt_sent) & ~(e = quic_packet_type.zero_rtt) {
+            # A frame of a 0-RTT packet: the tester's first one, or any that a client
+            # under test sends. The conditions of an open connection do not hold for it yet.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & (~_generating | ~zero_rtt_sent);
+
+            if ~(e = quic_packet_type.zero_rtt) {
                 require tls_handshake_finished;
                 require (connected(dcid) & connected_to(dcid) = scid); # | (e = quic_packet_type.zero_rtt & established_0rtt_keys(scid)); #e = quic_packet_type.zero_rtt &
                 require (e = quic_packet_type.one_rtt & established_1rtt_keys(scid)); # | (e = quic_packet_type.zero_rtt & established_0rtt_keys(scid)); # | e = quic_packet_type.zero_rtt  | e = quic_packet_type.zero_rtt & established_0rtt_keys(scid)
             } else {
+                # Only a 0-RTT packet carries a frame of this level: "A 0-RTT packet is
+                # used to carry "early" data from the client to the server as part of the
+                # first flight, prior to handshake completion." [rfc9000:17.2.3] The tester
+                # sends one only as the client of an early-data test. Its frame would never
+                # leave its queue in any other test, although the model counts the data as
+                # sent and does not make it again. The rule binds the tester alone: a frame
+                # of the endpoint under test is judged below.
+                if _generating {
+                    require zero_rtt_server_test;
+                };
                 #require e = quic_packet_type.one_rtt | e = quic_packet_type.zero_rtt;
                 require (e = quic_packet_type.one_rtt & established_1rtt_keys(scid)) | (e = quic_packet_type.zero_rtt & ~established_1rtt_keys(scid));
 
@@ -971,7 +983,7 @@ object frame = { # TODO cleanup
             #     #require (e = quic_packet_type.one_rtt & established_1rtt_keys(scid)) | (established_0rtt_keys(scid)); # | e = quic_packet_type.zero_rtt  | e = quic_packet_type.zero_rtt & established_0rtt_keys(scid)
             }
             #require e = quic_packet_type.zero_rtt -> established_0rtt_keys(scid);  # [11]
-            if ~zero_rtt_allowed | zero_rtt_sent {
+            if ~early {
                 require num_queued_frames(scid) > 0 -> e = queued_level(scid);
             }
             #require num_queued_frames_rtt(scid) > 0 -> e = queued_level_rtt(scid); # TODO
@@ -996,7 +1008,7 @@ object frame = { # TODO cleanup
             # re-ordering. QUESTION: what can we say?  require
             # ~stream_reset(dcid,f.id); # [7]
 
-            if (~zero_rtt_allowed | zero_rtt_sent)  {
+            if ~early {
                 require conn_seen(scid);  # [9]
             }
 
@@ -1012,11 +1024,14 @@ object frame = { # TODO cleanup
             require stream_reset(dcid,f.id) -> ((offset) + (f.length)) <= stream_length(dcid,f.id);  # [13, rfc9000:4.5:no_data_beyond_final_size]
 
             #remove for stream limit test
-            if ~zero_rtt_allowed | zero_rtt_sent  { # | ~_generating
+            if ~early { # | ~_generating
                 require stream_id_allowed(dcid,f.id,e);  # [6, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
             }
             else if _generating {
                 require  f.id = 4; #  f.id = 8 |f.id = 4 |
+            }
+            else {
+                require early_stream_allowed(scid,dcid,f.id,offset + f.length);  # [6, rfc9000:7.4.1]
             }
 	        ...
             stream_seen(scid,f.id) := true;
@@ -1033,7 +1048,8 @@ object frame = { # TODO cleanup
             if f.fin {
                 stream_finished(dcid,f.id) := true;
             };
-            if (~zero_rtt_allowed | zero_rtt_sent) & ~(e = quic_packet_type.zero_rtt) { #TODO
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if ~(e = quic_packet_type.zero_rtt) {
                 call enqueue_frame(scid,f,e,false,seq_num);
             } else {
                 first_zrtt_pkt := dcid;
@@ -1136,26 +1152,47 @@ object frame = { ...
         action handle(f:frame.rst_stream,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [6, rfc9000:12.5:other_frames_app_space]
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            # A client under test may send this in a 0-RTT packet. As for STREAM, the
+            # conditions of an open connection do not hold for it yet.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [6, rfc9000:12.5:other_frames_app_space]
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
             require ~conn_closed(scid);  # [5]
-            require connected(scid) & connected_to(scid) = dcid;
+            if ~early {
+                require connected(scid) & connected_to(scid) = dcid;
+            };
             require stream_length(dcid,f.id) <= f.final_offset;  # [1, rfc9000:4.5:no_data_beyond_final_size]
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
             require (stream_reset(dcid,f.id) | stream_finished(dcid,f.id)) -> stream_length(dcid,f.id) = f.final_offset;
+            if early {
+                require early_stream_allowed(scid,dcid,f.id,f.final_offset);  # [4, 1, rfc9000:7.4.1]
+                # "The receiver MUST use the final size of the stream to account for all
+                # bytes sent on the stream in its connection-level flow controller."
+                # [rfc9000:4.5]
+                conn_total_data(dcid) := conn_total_data(dcid) + (f.final_offset - stream_length(dcid,f.id));
+            };
             stream_reset(dcid,f.id) := true;  # [2]
             stream_length(dcid,f.id) := f.final_offset;  #[3]
             #require stream_seen(dcid,f.id);  # [8]
-            require stream_id_allowed(dcid,f.id,e);  # [4, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
+            if ~early {
+                require stream_id_allowed(dcid,f.id,e);  # [4, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
+            };
 	    ...
+            # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
             if ~_generating {
-                call handle_transport_error(f.err_code);
                 call handle_h3_error(f.err_code);
             };
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1171,6 +1208,7 @@ object frame = { ...
 # - Receiving a STOP_SENDING frame for a
 #   locally-initiated stream that has not yet been created MUST be
 #   treated as a connection error of type STREAM_STATE_ERROR.. [8] (FSM)
+#   A two-way stream that the sender opened may be stopped before it was answered.
 # - Stream id must not exceed maximim stream id for the stream kind [4].
 # - QUESTION: Can a previously reset stream be reset?
 # - The connection must not have been closed by the source endpoint [5].
@@ -1192,26 +1230,49 @@ object frame = { ...
             # require (_generating  -> is_not_sleeping);
 
             # require (~is_not_sleeping -> ~_generating);
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [6, rfc9000:12.5:other_frames_app_space]
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            # A client under test may send this in a 0-RTT packet. As for STREAM, the
+            # conditions of an open connection do not hold for it yet.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [6, rfc9000:12.5:other_frames_app_space]
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
             if _generating  {
                 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
             };
             require ~conn_closed(scid);  # [5]
-            require connected(scid) & connected_to(scid) = dcid;
-            if ~_generating { # For tests
-                require stream_seen(dcid,f.id);  # [8]
+            if ~early {
+                require connected(scid) & connected_to(scid) = dcid;
+            };
+            if early {
+                # It reads nothing of the stream, so only its number has a limit.
+                require get_stream_kind(f.id) = bidir;  # [8]
+                require early_stream_allowed(scid,dcid,f.id,0);  # [4, rfc9000:7.4.1]
+            } else if ~(_generating & stop_sending_in_bad_state(f.id)) {
+                # The tester's own frame keeps to the same streams, unless a test wants
+                # to provoke an error with it.
+                # A client may stop the answer to its own request before any of it came:
+                # "For bidirectional streams initiated by a peer, receipt of a
+                # MAX_STREAM_DATA or STOP_SENDING frame for the sending part of the
+                # stream also creates the receiving part." [rfc9000:3.2]
+                var senders_own := get_stream_kind(f.id) = bidir & (is_client(scid) <-> get_stream_role(f.id) = role.client);
+                require stream_seen(dcid,f.id) | senders_own;  # [8]
                 require stream_id_allowed(dcid,f.id,e);  # [4, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
             };
 	    ...
+            # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
             if ~_generating {
-                call handle_transport_error(f.err_code);
                 call handle_h3_error(f.err_code);
             };
             stream_seen(scid,f.id) := true;
             #receiving_ready := true;
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1219,12 +1280,12 @@ object frame = { ...
 #
 # #### max_streams event
 #
-# max_streams frames cause the maximum stream id to be set.
-# The receiver of the max stream id may use stream ids up to and including
-# the given maximum. Bit 1 of the stream id (the next-to-least significant)
-# determines whether the limit is set for unidirectional or bidirectional
-# streams. A max stream id containing a stream id lower than the current
-# maximum is allowed and ignored.
+# max_streams frames raise the number of streams that their receiver may open.
+# The field is a count: "Only streams with a stream ID less than "(max_streams * 4
+# + first_stream_id_of_type)" can be opened" [rfc9000:4.6]. The type of the frame
+# determines whether the limit is for bidirectional (0x12, max_streams) or for
+# unidirectional streams (0x13, max_streams_bidi, in spite of its name). A limit
+# that is lower than the current one is allowed and ignored.
 #
 # Requirements:
 #
@@ -1240,10 +1301,7 @@ object frame = { ...
 #
 # Effects:
 #
-# - The maximum stream id is set [1].
-#
-# QUESTION: must the stream id's be less than the max or less than or equal?
-# Picoquic seems to think less than, but the is not clear in the draft.
+# - The limit that the sender gives is raised [1].
 
 # var some_max_streams : bool;
 #  var ms;
@@ -1256,21 +1314,20 @@ object frame = { ...
             # require (_generating  -> is_not_sleeping);
 
             # require (~is_not_sleeping -> ~_generating);
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [3, rfc9000:12.5:other_frames_app_space]
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
-            require connected(scid) & connected_to(scid) = dcid;
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [3, rfc9000:12.5:other_frames_app_space]
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+                require connected(scid) & connected_to(scid) = dcid;
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-		        #max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-            }
+            call raise_stream_limit(scid,bidir,f.id);  # [1, 5, rfc9000:19.11]
 
             #  if _generating {
             #      require some_max_streams;
@@ -1279,7 +1336,12 @@ object frame = { ...
 
 	        ...
 
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1292,21 +1354,20 @@ object frame = { ...
             # require (_generating  -> is_not_sleeping);
 
             # require (~is_not_sleeping -> ~_generating);
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [3, rfc9000:12.5:other_frames_app_space]
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
-            require connected(scid) & connected_to(scid) = dcid;
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);  # [3, rfc9000:12.5:other_frames_app_space]
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+                require connected(scid) & connected_to(scid) = dcid;
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-		        #max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-            }
+            call raise_stream_limit(scid,unidir,f.id);  # [1, 5, rfc9000:19.11]
 
             #  if _generating {
             #      require some_max_streams;
@@ -1315,7 +1376,12 @@ object frame = { ...
 
 	        ...
 
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1346,27 +1412,52 @@ object frame = { ...
 #   "Handshake packets MAY contain CONNECTION_CLOSE frames if the
 #   handshake is unsuccessful." Does "unsuccessful" necessarily mean that
 #   some handshake has been received? Also, can an initial packet contain
-#   connection close?
+#   connection close? A client under test may also send one in a 0-RTT packet, before
+#   the connection is open.
 #
 # Effects:
 #
 # - The connection state is set to closed for the source endpoint.
 #
 
+# An application's close, type 0x1d, may not go out in an Initial or Handshake packet. A
+# frame of type 0x1c takes its place there: "A CONNECTION_CLOSE of type 0x1d MUST be
+# replaced by a CONNECTION_CLOSE of type 0x1c when sending the frame in Initial or
+# Handshake packets. Otherwise, information about the application state might be
+# revealed. Endpoints MUST clear the value of the Reason Phrase field and SHOULD use the
+# APPLICATION_ERROR code when converting to a CONNECTION_CLOSE of type 0x1c."
+# [rfc9000:10.2.3] It is read as the close that it replaces, so it is no error of QUIC.
+# In a 0-RTT or 1-RTT packet an application has its own frame, so there the code
+# APPLICATION_ERROR (0xc) stays an error.
+
+action replaces_application_close(ec:error_code,e:quic_packet_type) returns (ok:bool) = {
+    ok := ec = 0xc & (e = quic_packet_type.initial | e = quic_packet_type.handshake)
+}
+
 object frame = { ...
     object connection_close = { ...
         action handle(f:frame.connection_close,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle{
 
-            require connected(dcid) & connected_to(dcid) = scid;
+            # "CONNECTION_CLOSE frames signaling errors at the QUIC layer (type 0x1c) MAY
+            # appear in any packet number space." [rfc9000:12.5] A client under test may
+            # send it in a 0-RTT packet. The error that it names is judged there as well.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+            };
             require e = quic_packet_type.handshake -> established_handshake_keys(scid);
             require e = quic_packet_type.one_rtt -> established_1rtt_keys(scid);
 
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            if ~early {
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
             if _generating  {
                 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
             };
-            require connected(scid) & connected_to(scid) = dcid;
+            if ~early {
+                require connected(scid) & connected_to(scid) = dcid;
+            };
             require f.reason_phrase_length = f.reason_phrase.end;
             if _generating {
                 require e = quic_packet_type.one_rtt;
@@ -1376,13 +1467,20 @@ object frame = { ...
                 connection_closed := true;
             };
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+            if ~replaces_application_close(f.err_code,e) {
+                call handle_transport_error(f.err_code);
+            };
             call handle_h3_error(f.err_code);
 	    ...
             # if _generating {
             #     call _finalize;
             # };
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if zero_rtt_allowed & e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1421,24 +1519,37 @@ object frame = { ...
         action handle(f:frame.application_close,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle{
 
-            require connected(dcid) & connected_to(dcid) = scid;
-            #require e ~= quic_packet_type.initial;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+            # "The application-specific variant of CONNECTION_CLOSE (type 0x1d) can only
+            # be sent using 0-RTT or 1-RTT packets; see Section 12.5." [rfc9000:19.19]
+            # A client under test may send it in a 0-RTT packet.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                #require e ~= quic_packet_type.initial;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+            };
             #require e = quic_packet_type.handshake -> established_handshake_keys(scid);
             if _generating  {
                 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
             };
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
-            require connected(scid) & connected_to(scid) = dcid;
+            if ~early {
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+                require connected(scid) & connected_to(scid) = dcid;
+            };
             require f.reason_phrase_length = f.reason_phrase.end;
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+            # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
             call handle_h3_error(f.err_code);
             if ~_generating {
                 connection_closed := true;
             };
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1467,20 +1578,41 @@ object frame = { ...
     object max_stream_data = { ...
         action handle(f:frame.max_stream_data,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
-            require stream_seen(scid,f.id);
+            if early {
+                # The client gives credit for the answer to its own request, and may do so
+                # before the request: "For bidirectional streams initiated by a peer,
+                # receipt of a MAX_STREAM_DATA or STOP_SENDING frame for the sending part
+                # of the stream also creates the receiving part." [rfc9000:3.2]
+                require get_stream_kind(f.id) = bidir;  # [1]
+                require early_stream_allowed(scid,dcid,f.id,0);  # [1, rfc9000:7.4.1]
+                # The stream is not marked as seen: the tester answers a request only once
+                # it came.
+            } else {
+                # A client that gave early credit may give more before its request came.
+                require stream_seen(scid,f.id) | (~_generating & max_stream_data_set(scid,f.id));
+            };
             if ~max_stream_data_set(scid,f.id) | f.pos > max_stream_data_val(scid,f.id) {
                 max_stream_data_set(scid,f.id) := true;
                 max_stream_data_val(scid,f.id) := f.pos;  # [2]
             }
 	    ...
             #receiving_ready := true;
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1506,14 +1638,27 @@ object frame = { ...
     object stream_data_blocked = { ...
         action handle(f:frame.stream_data_blocked,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            if early {
+                # It sends nothing, so only the stream's number has a limit.
+                require early_stream_allowed(scid,dcid,f.id,0);  # [1, rfc9000:7.4.1]
+            };
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1536,14 +1681,23 @@ object frame = { ...
     object data_blocked = { ...
         action handle(f:frame.data_blocked,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1572,9 +1726,13 @@ object frame = { ...
     object streams_blocked = { ...
         action handle(f:frame.streams_blocked,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
@@ -1582,7 +1740,12 @@ object frame = { ...
             #  ms := f.id; #TODO not finished, should distinguish uni and bidi
 
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1591,9 +1754,13 @@ object frame = { ...
     object streams_blocked_bidi = { ...
         action handle(f:frame.streams_blocked_bidi,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
@@ -1601,7 +1768,12 @@ object frame = { ...
             #  ms := f.id; #TODO not finished, should distinguish uni and bidi
 
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1626,9 +1798,13 @@ object frame = { ...
     object max_data = { ...
         action handle(f:frame.max_data,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
              if _generating  {
 # require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_handshake_packet & ~need_sent_ack_eliciting_initial_packet;
 };
@@ -1637,7 +1813,12 @@ object frame = { ...
                 max_data_val(scid) := f.pos;  # [2]
             }
 	    ...
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1653,9 +1834,13 @@ object frame = { ...
     object ping = { ...
         action handle(f:frame.ping,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
             require e = quic_packet_type.handshake -> established_handshake_keys(scid);
             require e = quic_packet_type.one_rtt -> established_1rtt_keys(scid);
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            if ~early {
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
             if _generating {
                 require ~(e = quic_packet_type.version_negociation) & ~(e = quic_packet_type.retry) & ~(e = quic_packet_type.zero_rtt);
                 require need_sent_ack_eliciting_application_packet | need_sent_ack_eliciting_handshake_packet | need_sent_ack_eliciting_initial_packet;
@@ -1674,7 +1859,12 @@ object frame = { ...
                 need_sent_ack_eliciting_handshake_packet := false;
                 need_sent_ack_eliciting_initial_packet := false;
             }
-            call enqueue_frame(scid,f,e,false,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if zero_rtt_allowed & e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,false);
+            } else {
+                call enqueue_frame(scid,f,e,false,seq_num);
+            }
         }
     }
 }
@@ -1782,9 +1972,13 @@ object frame = { ...
     object new_connection_id = { ...
         action handle(f:frame.new_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
 	around handle {
-            require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid); #Will change with implementing TODO
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid); #Will change with implementing TODO
+            };
             #chris
             #require f.length >= 0x1 & f.length <= 0x14; #[1]
 
@@ -1793,7 +1987,9 @@ object frame = { ...
             if ~_generating { # For error test, carefull, should be specified in generating so
                 require f.retire_prior_to <= f.seq_num; #[4, rfc9000:19.15:retire_prior_to_le_seq]
             };
-            require f.seq_num < max_rtp_num(scid) -> send_retire_cid(dcid); #[6]
+            if ~early { # [6] binds the receiver, and an early packet may be late
+                require f.seq_num < max_rtp_num(scid) -> send_retire_cid(dcid); #[6]
+            };
             #chris
             ...
 
@@ -1808,10 +2004,21 @@ object frame = { ...
             #call map_cids(dcid,scid);
             count_newcid_frame(f.seq_num,f.retire_prior_to,f.length,f.scid,f.token) := count_newcid_frame(f.seq_num,f.retire_prior_to,f.length,f.scid,f.token) + 1;
             if  count_newcid_frame(f.seq_num,f.retire_prior_to,f.length,f.scid,f.token) = 1 {
-                num_conn(dcid) := num_conn(dcid) + 1;
-                var tp := trans_params(dcid);
-                if ~_generating & active_connection_id_limit.is_set(tp)  {
-                    require acti_coid_check(dcid,num_conn(dcid));
+                # An early packet may go to the ID that the client chose for its first one.
+                # The tester's IDs are counted under the_cid, so later frames add to them.
+                var receiver := the_cid if e = quic_packet_type.zero_rtt else dcid;
+                num_conn(receiver) := num_conn(receiver) + 1;
+                var tp := trans_params(receiver);
+                if e = quic_packet_type.zero_rtt {
+                    # The remembered limit holds [rfc9000:7.4.1]. "An endpoint MAY send
+                    # connection IDs that temporarily exceed a peer's limit if the
+                    # NEW_CONNECTION_ID frame also requires the retirement of any excess"
+                    # [rfc9000:5.1.1], so nothing is checked once the client retired some,
+                    # nor when the packet comes after a 1-RTT packet, whose IDs count too.
+                    require f.retire_prior_to = 0 & max_rtp_num(scid) = 0 & ~established_1rtt_keys(scid) ->
+                        num_conn(receiver) <= active_connection_id_limit_server_0rtt;
+                } else if ~_generating & active_connection_id_limit.is_set(tp)  {
+                    require acti_coid_check(receiver,num_conn(receiver));
                 };
             };
 
@@ -1825,7 +2032,12 @@ object frame = { ...
                 max_seq_num(scid) := f.seq_num;
             };
             #Hamid
-	        call enqueue_frame(scid,f,e,true,seq_num);
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,true);
+            } else {
+                call enqueue_frame(scid,f,e,true,seq_num);
+            }
         }
     }
 }
@@ -1893,20 +2105,34 @@ object frame = { ...
 object frame = { ...
     object path_challenge = { ...
         action handle(f:frame.path_challenge,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
-	around handle {require connected(dcid) & connected_to(dcid) = scid;
-            require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
-            require handshake_done_recv | handshake_done_send;
+	around handle {
+            # A client under test may send this in a 0-RTT packet, as it may a STREAM.
+            var early := zero_rtt_allowed & e = quic_packet_type.zero_rtt & ~_generating;
+            if ~early {
+                require connected(dcid) & connected_to(dcid) = scid;
+                require e = quic_packet_type.one_rtt & established_1rtt_keys(scid);
+                require handshake_done_recv | handshake_done_send;
+                require num_queued_frames(scid) > 0 -> e = queued_level(scid);
+            };
             # if _generating {
             #     require handshake_done_send;
             # } else {
             #     require handshake_done_recv;
             # };
-            require num_queued_frames(scid) > 0 -> e = queued_level(scid);
             require f.data.end = 8;
-            require ~path_challenge_pending(dcid,f.data);
+            # An early packet may go to the ID that the client chose for its first one. The
+            # tester answers in a 1-RTT packet from the_cid, and its PATH_RESPONSE must find
+            # the challenge there.
+            require ~path_challenge_pending(the_cid if early else dcid,f.data);
             ...
-            path_challenge_pending(dcid,f.data) := true;
-            call enqueue_frame(scid,f,e,true,seq_num);
+            var receiver := the_cid if e = quic_packet_type.zero_rtt else dcid;
+            path_challenge_pending(receiver,f.data) := true;
+            # Only a 0-RTT packet carries the frames of the 0-RTT queue.
+            if e = quic_packet_type.zero_rtt {
+                call enqueue_frame_rtt(scid,f,e,true);
+            } else {
+                call enqueue_frame(scid,f,e,true,seq_num);
+            }
         }
     }
 }
@@ -2105,10 +2331,12 @@ action stream_max_data(dcid:cid,id:stream_id, e:quic_packet_type) returns (max:s
 # - Four times the aid's `initial_max_stream_id_bidi` transport
 #   parameter, if the stream is bidirectional [4].
 #
-# - The stream id parameter of any MAX_STREAM_ID frame sent by the
+# - Four times the count of any MAX_STREAMS frame sent by the
 #   aid, if it is of the same kind.
 
 action stream_id_allowed(dcid:cid,id:stream_id,e: quic_packet_type) returns (ok:bool) = {
+    # In an early-data test, a client's 0-RTT packet is held to early_stream_allowed,
+    # below, instead.
     ok := false;
     var tp := trans_params(dcid);
     var kind := get_stream_kind(id);
@@ -2133,6 +2361,64 @@ action stream_id_allowed(dcid:cid,id:stream_id,e: quic_packet_type) returns (ok:
     else  {
         ok := stream_seen(dcid, id); # TODO: locally initiated streams must have been seen!
     }
+}
+
+# Whether a client may send the bytes of a stream up to `end` in a 0-RTT packet.
+#
+# "When sending frames in 0-RTT packets, a client MUST only use remembered
+# transport parameters; importantly, it MUST NOT use updated values that it
+# learns from the server's updated transport parameters or from frames received
+# in 1-RTT packets." [rfc9000:7.4.1]
+#
+# So every 0-RTT packet of a client, the first as well as a later one, is held to
+# the limits that the server gave in the connection before, and to no other. For a
+# RESET_STREAM frame, `end` is the final size, which counts as sent [rfc9000:4.5];
+# a STOP_SENDING frame sends nothing:
+#
+# - a client sends them, on a stream that a client opened, and the stream's number
+#   is below the remembered limit of its kind;
+# - `end` is not above the remembered limit of the stream's data;
+# - the data of all streams together is not above the remembered limit.
+#
+# The number of packets has no limit of its own. Data is counted by the connection
+# ID that a packet is sent to, so a client that changes from its first ID to the
+# server's between two 0-RTT packets has two totals: each may be within the limit
+# while their sum is not, and this is then missed.
+
+action early_stream_allowed(scid:cid,dcid:cid,id:stream_id,end:stream_pos) returns (ok:bool) = {
+    var uni := get_stream_kind(id) = unidir;
+    var streams := initial_max_stream_id_uni_server_0rtt if uni else initial_max_stream_id_bidi_server_0rtt;
+    var data := initial_max_stream_data_uni_server_0rtt if uni else initial_max_stream_data_bidi_remote_server_0rtt;
+    var total := conn_total_data(dcid);
+    if stream_length(dcid,id) < end {
+        total := total + (end - stream_length(dcid,id));
+    };
+    ok := is_client(scid) & get_stream_role(id) = role.client & id / 4 < streams & end <= data & total <= initial_max_data_server_0rtt;
+}
+
+# A MAX_STREAMS frame raises the limit on the streams of one kind that the peer of its
+# sender may open. The limit is kept under the one who gives it, as its transport
+# parameters are, and stream_id_allowed reads it there when the peer opens a stream.
+#
+# "MAX_STREAMS frames that do not increase the stream limit MUST be ignored."
+# [rfc9000:19.11]
+#
+# The solver, which picks the tester's streams, gets the last 16 bits of a count: 65536
+# would be 0. The tester keeps 65535 instead, more than it can ever open.
+
+action raise_stream_limit(giver:cid,kind:stream_kind,count:stream_id) = {
+    var limit := 0xffff if count > 0xffff else count;
+    if ~max_stream_set(giver,kind) | limit > max_stream(giver,kind) {
+        max_stream_set(giver,kind) := true;
+        max_stream(giver,kind) := limit;
+    }
+}
+
+# A test of a server says yes here for a stream that does not exist and that the
+# tester may not open, when its own STOP_SENDING names it to provoke an error.
+
+action stop_sending_in_bad_state(id:stream_id) returns (ok:bool) = {
+    ok := false
 }
 
 action stream_id_to_cid(bytes:stream_id) returns (val:cid) = {

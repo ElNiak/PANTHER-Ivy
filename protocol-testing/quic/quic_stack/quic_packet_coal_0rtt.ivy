@@ -237,23 +237,27 @@ around packet_event_coal_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_co
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     var dcid_i := pkt.dst_cid_i;
-    var scid_i := pkt.src_cid_i if pkt.long else connected_to(dcid_i);
 
     if cid_mapped(dcid_i) {
 	    dcid_i := cid_to_aid(dcid_i);
     };
+    var scid_i := pkt.src_cid_i if pkt.long else connected_to(dcid_i);
 
     # Record the packet number as latest seen
 
     last_pkt_num(scid_i,pkt.ptype_i) := pkt.seq_num_i;
     last_pkt_num(scid,pkt.ptype) := pkt.seq_num;
+    # 1-RTT packets go on from there: "0-RTT and 1-RTT data exist in the same packet
+    # number space to make loss recovery algorithms easier to implement between the
+    # two packet types." [rfc9000:12.3]
+    last_pkt_num(scid,quic_packet_type.one_rtt) := pkt.seq_num;
 
     # TODO: the following should not be here
 

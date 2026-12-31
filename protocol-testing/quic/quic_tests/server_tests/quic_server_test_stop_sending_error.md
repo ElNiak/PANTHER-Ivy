@@ -35,26 +35,31 @@ Receiving a STOP_SENDING frame for a
    locally-initiated stream that has not yet been created MUST be
    treated as a connection error of type STREAM_STATE_ERROR
 
+Stream 1001 is one of the server's own, far beyond those that it opens in a test.
+
 ```
+after stop_sending_in_bad_state(id:stream_id) returns (ok:bool) { ok := id = 1001 }
+
 before frame.stop_sending.handle(f:frame.stop_sending,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-        require f.id = 1000;
+        require f.id = 1001;
     }
 }
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes STREAM_STATE_ERROR.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x5) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_stream_state_error
     }
 }
 
@@ -102,8 +107,9 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_stream_state_error;
+    require ~is_no_error;
 }
 
 export frame.stop_sending.handle

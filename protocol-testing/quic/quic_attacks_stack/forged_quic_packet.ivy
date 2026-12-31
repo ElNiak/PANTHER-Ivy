@@ -304,11 +304,11 @@ around forged_packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:forged_quic_packe
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     # TODO: the following should not be here
 

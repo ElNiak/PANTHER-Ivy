@@ -6,8 +6,11 @@ replacing hardcoded IP addresses with environment-aware placeholders that resolv
 to the correct target services based on experiment context and service roles.
 """
 
+import logging
 import re
 from typing import Any, Dict, List, Optional
+
+from panther.core.command_processor import masked_command_text, masked_commands
 
 
 class IvyNetworkResolutionMixin:
@@ -56,14 +59,26 @@ class IvyNetworkResolutionMixin:
         resolved_context = template_context.copy()
 
         # Resolve placeholders in context values
+        debug = self.logger.isEnabledFor(logging.DEBUG)
         for key, value in template_context.items():
             if isinstance(value, str):
+                if debug:
+                    # Masked with its name, which can say that it is a secret
+                    shown = masked_commands({key: value}, configuration=True)[key]
+                    self.logger.debug("Resolving placeholders in %s: %s", key, shown)
                 resolved_value = self._resolve_placeholders_in_string(
                     value, role_to_service_mapping
                 )
                 if resolved_value != value:
                     resolved_context[key] = resolved_value
-                    self.logger.debug(f"Resolved {key}: {value} -> {resolved_value}")
+                    if debug:
+                        resolved = {key: resolved_value}
+                        self.logger.debug(
+                            "Resolved %s: %s -> %s",
+                            key,
+                            shown,
+                            masked_commands(resolved, configuration=True)[key],
+                        )
 
         return resolved_context
 
@@ -92,9 +107,11 @@ class IvyNetworkResolutionMixin:
         # 2. Check targets in original service config
         if hasattr(self, "_original_service_config"):
             config_targets = getattr(self._original_service_config, "targets", [])
-            self.logger.debug(
-                f"Using _original_service_config targets: {config_targets}"
-            )
+            if self.logger.isEnabledFor(logging.DEBUG):
+                self.logger.debug(
+                    "Using _original_service_config targets: %s",
+                    masked_command_text(config_targets, configuration=True),
+                )
             if config_targets:
                 # Extract service names from target configs
                 if isinstance(config_targets, list):
@@ -125,7 +142,11 @@ class IvyNetworkResolutionMixin:
                 # GlobalConfig object - check if it has services attribute
                 experiment_services = getattr(self.global_config, "services", {})
 
-            self.logger.debug(f"Using global_config services: {experiment_services}")
+            if self.logger.isEnabledFor(logging.DEBUG):
+                self.logger.debug(
+                    "Using global_config services: %s",
+                    masked_command_text(experiment_services, configuration=True),
+                )
 
             # Filter for non-tester services (potential targets)
             if experiment_services:
@@ -208,8 +229,6 @@ class IvyNetworkResolutionMixin:
         Returns:
             String with resolved placeholders
         """
-
-        self.logger.debug(f"Resolving placeholders in text: {text}")
         if not isinstance(text, str) or "@{" not in text:
             return text
 
@@ -229,9 +248,13 @@ class IvyNetworkResolutionMixin:
             # Create resolved placeholder
             resolved_placeholder = f"@{{{actual_service}:{attribute}:{format_type}}}"
 
-            self.logger.debug(
-                f"Resolved placeholder: {match.group(0)} -> {resolved_placeholder}"
-            )
+            if self.logger.isEnabledFor(logging.DEBUG):
+                # The format can be any text up to the closing brace
+                self.logger.debug(
+                    "Resolved placeholder: %s -> %s",
+                    masked_command_text(match.group(0), configuration=True),
+                    masked_command_text(resolved_placeholder, configuration=True),
+                )
             return resolved_placeholder
 
         resolved_text = re.sub(placeholder_pattern, replace_placeholder, resolved_text)

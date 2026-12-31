@@ -9,9 +9,9 @@ Execution priority:
 """
 import logging
 import os
-import shlex
+import signal
 import subprocess
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from .types import CommandResult as ApiCommandResult, ExecutionResult
 
@@ -186,36 +186,39 @@ class IvyExecutor:
         workspace_root: str,
         timeout: int,
     ) -> ExecutionResult:
-        """Execute commands in a new docker run --rm container."""
+        """Execute the commands together in one docker run --rm container.
+
+        A command needs what the ones before it wrote, such as the program that
+        ivyc made, and a container's own files are gone when it ends.
+        """
         assert self.docker_image is not None
-        last_result = _empty_result("docker")
+        if not api_cmd.commands:
+            return _empty_result("docker")
 
-        for cmd_str in api_cmd.commands:
-            docker_cmd = ["docker", "run", "--rm"]
-            docker_cmd.extend(["-v", f"{workspace_root}:/workspace"])
-            for key, val in (api_cmd.environment or {}).items():
-                docker_cmd.extend(["-e", f"{key}={val}"])
-            if api_cmd.working_dir:
-                docker_cmd.extend(["-w", api_cmd.working_dir])
-            docker_cmd.extend([self.docker_image, "sh", "-c", cmd_str])
+        docker_cmd = ["docker", "run", "--rm"]
+        docker_cmd.extend(["-v", f"{workspace_root}:/workspace"])
+        for key, val in (api_cmd.environment or {}).items():
+            docker_cmd.extend(["-e", f"{key}={val}"])
+        if api_cmd.working_dir:
+            docker_cmd.extend(["-w", api_cmd.working_dir])
+        joined = " && ".join(f"{{ {cmd_str}\n}}" for cmd_str in api_cmd.commands)
+        docker_cmd.extend([self.docker_image, "sh", "-c", joined])
 
-            last_result = self._run_subprocess(docker_cmd, timeout)
-            if last_result.exit_code != 0:
-                break
-
-        return ExecutionResult(
-            exit_code=last_result.exit_code,
-            stdout=last_result.stdout,
-            stderr=last_result.stderr,
-            target="docker",
-        )
+        return self._run_subprocess(docker_cmd, timeout)
 
     def _run_native(
         self,
         api_cmd: ApiCommandResult,
         timeout: int,
     ) -> ExecutionResult:
-        """Execute commands natively as subprocess."""
+        """Execute commands natively, each in a shell as in a container.
+
+        The generated commands are shell text: split into words, one that starts
+        with ``rm -f`` would delete the test's source instead of compiling it.
+        The shell gets a session of its own, so that at the time limit everything
+        that it started is stopped too: a compiler that goes on would write into
+        the folder of the next compile.
+        """
         last_result = _empty_result("host")
 
         env = None
@@ -223,12 +226,9 @@ class IvyExecutor:
             env = {**os.environ, **api_cmd.environment}
 
         for cmd_str in api_cmd.commands:
-            cmd_parts = shlex.split(cmd_str)
             try:
-                result = subprocess.run(
-                    cmd_parts,
-                    capture_output=True,
-                    text=True,
+                result = _run_in_own_session(
+                    ["sh", "-c", cmd_str],
                     timeout=timeout,
                     cwd=api_cmd.working_dir if api_cmd.working_dir else None,
                     env=env,
@@ -239,11 +239,13 @@ class IvyExecutor:
                     stderr=result.stderr,
                     target="host",
                 )
-            except FileNotFoundError:
+            except FileNotFoundError as error:
+                # The shell or the working folder is not there. A missing command
+                # is the shell's to report: it ends with 127 as well.
                 last_result = ExecutionResult(
                     exit_code=127,
                     stdout="",
-                    stderr=f"Command not found: {cmd_parts[0]}",
+                    stderr=f"Not found: {error}",
                     target="host",
                 )
             except subprocess.TimeoutExpired:
@@ -290,6 +292,49 @@ class IvyExecutor:
                 stderr=f"Timed out after {timeout}s",
                 target="docker",
             )
+
+
+def _run_in_own_session(
+    cmd: List[str],
+    timeout: int,
+    cwd: Optional[str],
+    env: Optional[Dict[str, str]],
+) -> subprocess.CompletedProcess:
+    """Run a command, and stop its whole process group if it does not end.
+
+    Args:
+        cmd: The command and its arguments.
+        timeout: The time limit in seconds.
+        cwd: The folder to run in, or None for the current one.
+        env: The environment, or None for the current one.
+
+    Returns:
+        The finished process with its output as text.
+
+    Raises:
+        FileNotFoundError: If the command or the folder is not there.
+        subprocess.TimeoutExpired: If the time limit passed.
+    """
+    with subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException:
+            # Also for Ctrl-C, which no longer reaches the command by itself.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                # Nothing is left of the group; macOS says it in the second way.
+                pass
+            raise
+    return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
 def _empty_result(target: str) -> ExecutionResult:

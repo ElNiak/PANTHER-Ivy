@@ -2993,6 +2993,12 @@ def module_to_cpp_class(classname,basename):
     header.append("typedef std::string __strlit;\n")
     header.append("extern std::ofstream __ivy_out;\n")
     header.append("void __ivy_exit(int);\n")
+    # The end request: native code in a model (quic_server_test_stream.ivy, for
+    # example) calls __ivy_request_end() to make the target=test loop stop at its
+    # next check, then run FINALIZE and print test_completed as at the end of its
+    # cycles. Each of the runs=N runs starts with the request cleared.
+    header.append("extern volatile bool __ivy_end_requested;\n")
+    header.append("void __ivy_request_end();\n")
 
     #chris
     header.append("#include <inttypes.h>\n")
@@ -3110,6 +3116,8 @@ union sigval sigdata;
     impl.append("std::ofstream __ivy_out;\n")
     impl.append("std::ofstream __ivy_modelfile;\n")
     impl.append("void __ivy_exit(int code){exit(code);}\n")
+    impl.append("volatile bool __ivy_end_requested = false;\n")
+    impl.append("void __ivy_request_end(){__ivy_end_requested = true;}\n")
 
     impl.append("""
 class reader {
@@ -4845,6 +4853,9 @@ z3::expr __z3_rename(const z3::expr &e, hash_map<std::string,std::string> &rn) {
                 if target.get() == "test":
                     impl.append('    for(int runidx = 0; runidx < runs; runidx++) {\n')
                     impl.append('    initializing = true;\n')
+                    # Before the run's tester is built, so that a request made
+                    # while it initializes still ends this run.
+                    impl.append('    __ivy_end_requested = false;\n')
                 impl.append('    {}_repl ivy{};\n'
                             .format(classname,cp))
                 impl.append('    for(unsigned i = 0; i < argc; i++) {ivy.__argv.push_back(argv[i]);}\n')
@@ -7822,7 +7833,7 @@ def emit_repl_boilerplate3test(header, impl, classname):
     impl.append("        double totalweight = {};\n".format(totalweight))
     impl.append("        int num_gens = {};\n".format(num_public_actions))
 
-    final_code = 'ivy.__lock(); ivy.ext___finalize(); ivy.__unlock();' if 'ext:_finalize' in im.module.public_actions else ''
+    final_code = 'ivy.ext___finalize();' if 'ext:_finalize' in im.module.public_actions else ''
 
     impl.append("""
 
@@ -7833,7 +7844,7 @@ def emit_repl_boilerplate3test(header, impl, classname):
     std::cerr << "Starting cycles = " << test_iters << std::endl;
     double frnd = 0.0;
     bool do_over = false;
-    for(int cycle = 0; cycle < test_iters; cycle++) {
+    for(int cycle = 0; cycle < test_iters && !__ivy_end_requested; cycle++) {
 //        std::cout << "totalweight = " << totalweight << std::endl;
 //        double choices = totalweight + readers.size() + timers.size();
         double choices = totalweight + 5.0;
@@ -7972,6 +7983,8 @@ def emit_repl_boilerplate3test(header, impl, classname):
            }
            for (unsigned i = 0; i < timers.size(); i++)
                timers[i]->timeout(timer_min);
+           // A clock timer that never comes due ends the test here.
+           if (__ivy_end_requested) break;
         }
         else {
             int fdc = 0;
@@ -8002,12 +8015,33 @@ def emit_repl_boilerplate3test(header, impl, classname):
         }
     }
 
+    // The process ends with its last run, which judges nothing after _finalize. A
+    // timer that is still set can no longer make the tester act. An alarm without a
+    // handler is a time limit that kills a tester which is stuck: it stays.
+    const bool last_run = runidx == runs-1;
+#ifndef _WIN32
+    if (last_run) {
+        const int wakes[] = {SIGALRM, SIGUSR1, SIGUSR2, SIGUSR3};
+        for (unsigned i = 0; i < sizeof(wakes)/sizeof(wakes[0]); i++) {
+            struct sigaction set;
+            if (sigaction(wakes[i], NULL, &set) == 0 && set.sa_handler != SIG_DFL)
+                signal(wakes[i], SIG_IGN);
+        }
+    }
+#endif
+    ivy.__lock();
     FINALIZE
+    // The last run keeps the lock. A thread that has read a packet and could not yet
+    // hand it over waits for it, and that packet is not judged.
+    if (!last_run)
+        ivy.__unlock();
 #ifdef _WIN32
                 Sleep(final_ms);  // HACK: wait for late responses
 #endif
     __ivy_out << "test_completed" << std::endl;
-    if (runidx == runs-1) {
+    if (last_run) {
+        // Time for the threads that send what the test has queued. They need no lock
+        // on a connection that is up.
         struct timespec ts;
         int ms = 50;
         ts.tv_sec = ms/1000;

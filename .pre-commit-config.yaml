@@ -16,15 +16,20 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.4.0
     hooks:
+      # A preserved output under .panther-ivy/preserved/ is raw output named by its SHA-256:
+      # a fixer that rewrites it breaks every citation of it, so these three hooks leave it alone.
       - id: trailing-whitespace
-        exclude: ^(submodules/|__pycache__/|build/|dist/|.*\.egg-info/|protocol-testing/apt/test/)
+        exclude: ^(submodules/|__pycache__/|build/|dist/|.*\.egg-info/|protocol-testing/apt/test/|protocol-testing/(.*/)?\.panther-ivy/preserved/)
+      # MiniP's testers send these files whole, and a ping or a pong is 4 bytes long: a
+      # newline at the end makes the message one that the model never sends.
       - id: end-of-file-fixer
-        exclude: ^(submodules/|__pycache__/|build/|dist/|.*\.egg-info/|protocol-testing/apt/test/)
+        exclude: ^(submodules/|__pycache__/|build/|dist/|.*\.egg-info/|protocol-testing/apt/test/|protocol-testing/(.*/)?\.panther-ivy/preserved/|protocol-testing/(apt/apt_protocols/)?minip/(minip_stack/)?http_(request|response)_file\.txt$)
       - id: check-yaml
         args: ['--allow-multiple-documents']
         exclude: ^(submodules/|templates/)
       - id: check-added-large-files
         args: ['--maxkb=500']
+        exclude: ^protocol-testing/(.*/)?\.panther-ivy/preserved/
       - id: check-merge-conflict
       - id: check-json
         exclude: ^(submodules/|\.vscode/)

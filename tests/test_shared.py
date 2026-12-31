@@ -185,7 +185,7 @@ class TestClassifyEndpointType:
 class TestCrashNeverCertifiesCompliance:
     """A tester that died must never be graded as compliant.
 
-    Measured 2026-09-09 on native arm64: bgp_speaker_test_join segfaulted inside
+    In one run on native arm64, bgp_speaker_test_join segfaulted inside
     Z3 (smt::mam_impl::insert, via Z3_solver_push) after 4 generation cycles.
     Because it had emitted protocol activity first, determine_verdict returned
     NO_VIOLATION_FOUND and PANTHER reported "All tests passed successfully",
@@ -284,7 +284,7 @@ class TestIvyFailureLinesRule1:
     generator guard or a ``_finalize`` check.
     """
 
-    # The last stdout lines of a BGP update-withdraw run on 2026-10-09.
+    # The last stdout lines of a BGP update-withdraw run.
     ASSERTION_RUN = (
         "=== Starting RUNTIME phase ===\n"
         "< show_tcp_accepted\n"
@@ -299,7 +299,7 @@ class TestIvyFailureLinesRule1:
         " = bgp_connection_state.open_sent"
     )
 
-    # The last stdout lines of a BGP join run on 2026-04-14.
+    # The last stdout lines of a BGP join run.
     ASSUMPTION_RUN = (
         "< bgp_ivy_instance_b.is_generating(1)\n"
         'assumption_failed("ivy_bgp_speaker_behavior.ivy: line 134")\n'
@@ -368,7 +368,7 @@ class TestAssumptionCaseFromIvyFlags:
         "outside _finalize: a generator guard or a check on a message the IUT sent"
     )
 
-    # A failed _finalize check: the run goes on to test_completed (2026-10-19).
+    # A failed _finalize check: the run goes on to test_completed.
     FINALIZE_STDOUT = (
         'assumption_failed("bgp_speaker_test_generator_guard_probe.ivy: line 97")\n'
         'assumption_failed("require update_sent; # [rfc4271:4.3]")\n'
@@ -383,7 +383,7 @@ class TestAssumptionCaseFromIvyFlags:
     )
 
     # A failure outside _finalize, from a tester that printed no generating
-    # line (2026-08-28).
+    # line.
     OUTSIDE_STDOUT = (
         'assumption_failed("ivy_bgp_speaker_behavior.ivy: line 107")\n'
         'assumption_failed("require is_ivy_tester(src);")\n'
@@ -395,7 +395,7 @@ class TestAssumptionCaseFromIvyFlags:
     )
 
     # Two failed _finalize checks in one run, with Ivy's debug lines between
-    # the two blocks (2026-04-15).
+    # the two blocks.
     TWO_STDOUT = (
         'assumption_failed("bgp_speaker_test_update.ivy: line 70")\n'
         'assumption_failed("require conn_state(bgp_impl_instance.bgpid)'
@@ -461,7 +461,7 @@ class TestFailedGeneratorGuardIsInconclusive:
     Ivy's ``ivy_assume`` prints "is_generating: 1" after a failure while the
     tester generates its own message, and 0 while it checks one the IUT sent.
     The guard fixture is a real FRR run of a BGP probe test whose generator
-    guard fails on the tester's first OPEN (2026-10-19).
+    guard fails on the tester's first OPEN.
     """
 
     GUARD = (
@@ -492,6 +492,15 @@ class TestFailedGeneratorGuardIsInconclusive:
             f": require ok; -- {self.GUARD}"
         ]
         assert len(result["assumption_failures"]) == 2
+
+    def test_a_guard_in_a_folder_with_a_blank_is_inconclusive(self):
+        """The site and its flags still meet when the path holds a blank."""
+        name = "bgp_speaker_test_generator_guard_probe.ivy"
+        result = determine_verdict(
+            self.GUARD_STDOUT.replace(name, f"my models/{name}"),
+            self.GUARD_STDERR.replace(name, f"my models/{name}"),
+        )
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
 
     def test_a_check_on_a_message_the_iut_sent_is_non_compliant(self):
         result = determine_verdict(self.GUARD_STDOUT, self.RECEIVED_STDERR)
@@ -530,3 +539,123 @@ class TestFailedGeneratorGuardIsInconclusive:
         result = determine_verdict(stdout, self.GUARD_STDERR)
         assert result["verdict"] == VERDICT_NON_COMPLIANT
         assert result["details"][1].endswith(f" -- {self.GUARD}")
+
+
+class TestInconclusiveMarker:
+    """A BLE run that did not test its target prints its cause.
+
+    The tester prints ``test_inconclusive(<cause>)`` on its own stdout line and
+    never ``test_completed``. The rule sits after the failure and tester-crash
+    rules and before ``test_completed``, and the cause is the verdict's detail.
+    A cause carries its own parentheses, so the marker's outer pair is matched.
+    """
+
+    # The causes a BLE tester names, in the form it prints them.
+    CAUSES = [
+        "link_never_up",
+        "link_lost(reason=0x08)",
+        "dropped_before_mark(reason=0x13)",
+        "target_refused(opcode=0x02,error=0x06)",
+        "h4_socket_failed(errno=111)",
+        "simulation_ended_early(t_us=1234567)",
+        "sim_length_reached(t_us=40000000)",
+    ]
+
+    # The end of a client-role run whose link broke under a condition.
+    LINK_LOST_RUN = (
+        "> att_exchange_mtu_req(0x0040,{mtu:0x0100})\n"
+        "< att_exchange_mtu_rsp(0x0040,{mtu:0x00f7})\n"
+        "ble: link_down t_us=12000000 hci_reason=0x08\n"
+        "test_inconclusive(link_lost(reason=0x08))\n"
+    )
+
+    @pytest.mark.parametrize("cause", CAUSES)
+    def test_each_cause_is_inconclusive_and_is_the_detail(self, cause):
+        result = determine_verdict(f"test_inconclusive({cause})\n", "")
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+        assert result["details"] == [cause]
+
+    def test_the_marker_after_protocol_activity_names_its_cause(self):
+        result = determine_verdict(self.LINK_LOST_RUN, "")
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+        assert result["details"] == ["link_lost(reason=0x08)"]
+
+    def test_the_marker_outranks_test_completed(self):
+        result = determine_verdict(
+            "test_inconclusive(link_never_up)\ntest_completed\n", ""
+        )
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+        assert result["details"] == ["link_never_up"]
+
+    def test_a_tester_crash_outranks_the_marker(self):
+        result = determine_verdict(self.LINK_LOST_RUN, "Aborted (core dumped)")
+        assert result["verdict"] == VERDICT_TESTER_CRASH
+
+    def test_a_failed_check_outranks_the_marker(self):
+        stdout = (
+            'assertion_failed("ble_att.ivy: line 12")\n'
+            'assertion_failed("require mtu >= 23")\n'
+            "test_inconclusive(link_lost(reason=0x08))\n"
+        )
+        result = determine_verdict(stdout, "")
+        assert result["verdict"] == VERDICT_NON_COMPLIANT
+
+    def test_an_iut_indicator_does_not_turn_the_marker_into_an_iut_crash(self):
+        result = determine_verdict(
+            "test_inconclusive(link_never_up)\n", "connection refused"
+        )
+        assert result["verdict"] == VERDICT_INCONCLUSIVE
+
+
+class TestAbortWording:
+    """An abort is a tester crash only in the two forms a shell reports it in.
+
+    A line that says "Aborted" or "Aborted (core dumped)" and no more is one.
+    The other is bash's "<shell>: line N: <pid> Aborted <command>", of which the
+    pattern reads "line N: <pid> Aborted" wherever it stands in a line. Any
+    other line with the word is none: folly prints "*** Aborted at ..." when a
+    process receives SIGTERM, and a peer or a stream can be aborted in a healthy
+    run.
+    """
+
+    NOT_A_CRASH = [
+        "*** Aborted at 1796200426 (Unix time, try 'date -d @1796200426') ***\n"
+        "*** Signal 15 (SIGTERM) (0x2a0) received by PID 681 (code: user),"
+        " stack trace: ***\n",
+        "warning: connection aborted by peer\n",
+        "Connection aborted\n",
+        "stream 3 Aborted by peer\n",
+        "Aborted by user request\n",
+        "Aborted: connection to z3 lost\n",
+        "Aborted (core dump disabled)\n",
+        "aborted\n",
+        "aborted by peer\n",
+    ]
+
+    # Each report, and the indicator that the detail names: the list of crash
+    # words is read before the pattern
+    A_CRASH = [
+        ("Aborted\n", "Aborted"),
+        ("Aborted", "Aborted"),
+        ("Aborted \t\r\n", "Aborted"),
+        ("Aborted (core dumped)\n", "core dumped"),
+        ("bash: line 1:    42 Aborted   timeout 200 ./build/t\n", "Aborted"),
+        ("/app/my dir/run.sh: line 3:    12 Aborted   ./build/t\n", "Aborted"),
+    ]
+
+    @pytest.mark.parametrize("stderr", NOT_A_CRASH)
+    def test_other_abort_wording_after_test_completed_passes(self, stderr):
+        result = determine_verdict("test_completed\n", stderr)
+        assert result["verdict"] == VERDICT_NO_VIOLATION_FOUND
+
+    @pytest.mark.parametrize("report,indicator", A_CRASH)
+    def test_a_shell_abort_report_after_test_completed_is_a_tester_crash(
+        self, report, indicator
+    ):
+        for stdout, stderr in [
+            ("test_completed\n", report),
+            ("test_completed\n" + report, ""),
+        ]:
+            result = determine_verdict(stdout, stderr)
+            assert result["verdict"] == VERDICT_TESTER_CRASH
+            assert result["details"] == [f"Crash indicator: {indicator}"]

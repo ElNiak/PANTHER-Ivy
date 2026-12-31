@@ -309,7 +309,23 @@ around packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_0rtt) {
     sent_pkt(scid,pn_app_space,pkt.seq_num) := true;   # [1]
 
 
-    require scid = initial_scid & dcid = initial_dcid; # [2]
+    # The tester's own packet goes out in the first flight. A client under test may
+    # send more of them later, to another ID:
+    #
+    # "0-RTT packets in the first flight use the same Destination Connection ID and
+    # Source Connection ID values as the client's first Initial packet." and "Upon
+    # first receiving an Initial or Retry packet from the server, the client uses the
+    # Source Connection ID supplied by the server as the Destination Connection ID for
+    # subsequent packets, including any 0-RTT packets." [rfc9000:7.2]
+    #
+    # When the client received the server's packet is not known here, so either ID will
+    # do, as for an Initial packet in packet_event.
+    if _generating {
+        require scid = initial_scid & dcid = initial_dcid; # [2]
+    } else {
+        require is_client(scid) &
+            (dcid = nonce_cid(scid) | connected(dcid) & connected_to(dcid) = scid);  # [2, rfc9000:7.2]
+    };
 
     #require pkt.ptype = quic_packet_type.one_rtt;
     #queued_level_rtt(scid) := quic_packet_type.zero_rtt;
@@ -367,11 +383,11 @@ around packet_event_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet_0rtt) {
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if queued_ack_eliciting(scid) {
        ack_credit(dcid) := ack_credit(dcid) + 1;

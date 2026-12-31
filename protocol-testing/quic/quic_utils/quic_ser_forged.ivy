@@ -79,9 +79,9 @@ object quic_ser_forged = {}
                         setn(8,1);
                 }
                 if((res != 0 && res != 1) || dcid_mim == 0)
-                    setn(res,dcid_mim); //scid_mim
+                    quic_write_cid(*this,res,dcid_mim); //scid_mim
                 else
-                    setn(res,8);
+                    quic_write_cid(*this,res,8);
                 //std::cerr << "ser res dcid 2 " << res << "\n";
                 state = quic_s_scid;
             }
@@ -92,10 +92,10 @@ object quic_ser_forged = {}
                 if (long_format) {
                     if((res == 0 || res == 1) && dcid_mim != 0){
                         setn(8,1);
-                        setn(res,8);
+                        quic_write_cid(*this,res,8);
                     } else {
                     	setn(scid_mim,1);
-		    	        setn(res,scid_mim);
+		    	        quic_write_cid(*this,res,scid_mim);
 		            }
                 }
 		        //std::cerr << "ser res scid_mim 1 " << res << "\n";

@@ -25,6 +25,8 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
     class `tls_deser` : public ivy_binary_deser_128 {
     //class `tls_deser` : public ivy_binary_deser {
         int field_bytes;
+        bool field_is_cid;
+        bool field_is_stream_limit;
         std::vector<unsigned> fence;
         int in_encrypted_extensions;
         bool is_session_ticket;
@@ -39,6 +41,8 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
         tls_deser(const std::vector<char> &inp) : ivy_binary_deser_128(inp) {
         //tls_deser(const std::vector<char> &inp) : ivy_binary_deser(inp) {
             field_bytes = 2;
+            field_is_cid = false;
+            field_is_stream_limit = false;
             in_encrypted_extensions = 0;
             is_session_ticket = false;
             ticket_nonce_b = false;
@@ -58,6 +62,8 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
 
         virtual void open_field(const std::string &name) {
             std::cerr << "deser-open_field: name : " << name << "\n";
+            field_is_cid = quic_field_is_cid(name);
+            field_is_stream_limit = quic_field_is_stream_limit(name);
             if(name == "tls.server_hello")
                 is_server_hello = true;
             if(name == "tls.client_hello")
@@ -381,7 +387,9 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
         virtual void get(int128_t &res) {
         //virtual void get(long long &res) {
             if (field_bytes == -1) get_var_int(res);
+            else if (field_is_cid) quic_read_cid(*this,res,field_bytes);
             else getn(res,field_bytes);
+            if (field_is_stream_limit) res = quic_stream_limit(res);
         }
 
         void get_var_int(int128_t &res) {
@@ -402,7 +410,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 if (!more(4)) {
                     return false;
                 }
-                unsigned len = (inp[pos+1] << 16) + (inp[pos+2] << 8) + inp[pos];
+                unsigned len = ((unsigned)(unsigned char)inp[pos+1] << 16) + ((unsigned)(unsigned char)inp[pos+2] << 8) + (unsigned)(unsigned char)inp[pos+3];
                 return inp.size() >= pos + len + 4;
             }
             return more(1);
@@ -420,6 +428,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
     //struct `tls_ser` : public ivy_binary_ser {
 
         int field_bytes;
+        bool field_is_cid = false;
         std::vector<uint128_t> field_start;
         std::vector<uint128_t> field_length_bytes;
         //std::vector<unsigned long long> field_start;
@@ -447,6 +456,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
         virtual void open_field(const std::string &name) {
             int flb = 0;
             std::cerr << "ser-open_field: name 1: " << name << "\n";
+            field_is_cid = quic_field_is_cid(name);
             // if(name == "tls.server_hello")
             //     is_server_hello = true;
             if (name == "random_bytes") {
@@ -550,6 +560,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
         void set(int128_t inp) {
         //void set(long long inp) {
             if (field_bytes == -1) set_var_int(inp);
+            else if (field_is_cid) quic_write_cid(*this,inp,field_bytes);
             else setn(inp,field_bytes);
         }
 
@@ -580,6 +591,13 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
 
 <<< init
 
+    quic_long_cids.clear();
+    // The lengths too: a run before this one may have read others.
+    scid_h = 8;
+    dcid_h = 8;
+    unsetenv("TEST_SCIL");
+    unsetenv("TEST_DCIL");
+    unsetenv("TEST_PCIL");
     tls_make_name_map(tls_field_length_bytes,tls_field_length_bytes_map);
     tls_make_name_map(tls_field_bytes,tls_field_bytes_map);
     tls_make_name_map(tls_tags,tls_tags_map);

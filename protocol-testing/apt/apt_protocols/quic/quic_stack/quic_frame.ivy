@@ -202,18 +202,18 @@ object frame = {
     }
 
     # (0x12)
-    object max_streams = {  # TODO: handle cases of MAX_STREAMS for bidi and uni
+    object max_streams = {  # for bidirectional streams
         # max_streams frames are a variant of frame.
         variant this of frame = struct {
-            id              : stream_id  # maximum stream id
+            id              : stream_id  # how many streams, not a stream's id
         }
     }
 
     # (0x13)
-    object max_streams_bidi = {  # TODO: handle cases of MAX_STREAMS for bidi and uni
+    object max_streams_bidi = {  # for unidirectional streams
         # max_streams frames are a variant of frame.
         variant this of frame = struct {
-            id              : stream_id  # maximum stream id
+            id              : stream_id  # how many streams, not a stream's id
         }
     }
 
@@ -604,7 +604,6 @@ relation is_stream_limit_test
 relation is_crypto_limit_test
 
 #TODO faire all retransmission
-relation stop_sending_in_bad_state
 
 relation newly_acked(S:stream_pos)
 
@@ -646,7 +645,6 @@ after init {
     reset_frame_restransmitted(S) := false;
     count_sdb_frame(I,O) := 0;
     sdb_frame_restransmitted(S) := false;
-    stop_sending_in_bad_state := false;
     first_ack_freq_received := true;
     last_ack_freq_seq(C) := 0;
     connection_closed := false;
@@ -1151,7 +1149,7 @@ object frame = { ...
             require stream_id_allowed(dcid,f.id,e);  # [4, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
 	    ...
             if ~_generating {
-                call handle_transport_error(f.err_code);
+                # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
                 call handle_h3_error(f.err_code);
             };
             call enqueue_frame(scid,f,e,false,seq_num);
@@ -1199,13 +1197,20 @@ object frame = { ...
             };
             require ~conn_closed(scid);  # [5]
             require connected(scid) & connected_to(scid) = dcid;
-            if ~_generating { # For tests
-                require stream_seen(dcid,f.id);  # [8]
+            if ~(_generating & stop_sending_in_bad_state(f.id)) {
+                # The tester's own frame keeps to the same streams, unless a test wants
+                # to provoke an error with it.
+                # A client may stop the answer to its own request before any of it came:
+                # "For bidirectional streams initiated by a peer, receipt of a
+                # MAX_STREAM_DATA or STOP_SENDING frame for the sending part of the
+                # stream also creates the receiving part." [rfc9000:3.2]
+                var senders_own := get_stream_kind(f.id) = bidir & (is_client(scid) <-> get_stream_role(f.id) = role.client);
+                require stream_seen(dcid,f.id) | senders_own;  # [8]
                 require stream_id_allowed(dcid,f.id,e);  # [4, rfc9000:19.11:no_open_beyond_limit, rfc9000:4.6:stream_limit]
             };
 	    ...
             if ~_generating {
-                call handle_transport_error(f.err_code);
+                # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
                 call handle_h3_error(f.err_code);
             };
             stream_seen(scid,f.id) := true;
@@ -1218,12 +1223,12 @@ object frame = { ...
 #
 # #### max_streams event
 #
-# max_streams frames cause the maximum stream id to be set.
-# The receiver of the max stream id may use stream ids up to and including
-# the given maximum. Bit 1 of the stream id (the next-to-least significant)
-# determines whether the limit is set for unidirectional or bidirectional
-# streams. A max stream id containing a stream id lower than the current
-# maximum is allowed and ignored.
+# max_streams frames raise the number of streams that their receiver may open.
+# The field is a count: "Only streams with a stream ID less than "(max_streams * 4
+# + first_stream_id_of_type)" can be opened" [rfc9000:4.6]. The type of the frame
+# determines whether the limit is for bidirectional (0x12, max_streams) or for
+# unidirectional streams (0x13, max_streams_bidi, in spite of its name). A limit
+# that is lower than the current one is allowed and ignored.
 #
 # Requirements:
 #
@@ -1239,10 +1244,7 @@ object frame = { ...
 #
 # Effects:
 #
-# - The maximum stream id is set [1].
-#
-# QUESTION: must the stream id's be less than the max or less than or equal?
-# Picoquic seems to think less than, but the is not clear in the draft.
+# - The limit that the sender gives is raised [1].
 
 # var some_max_streams : bool;
 #  var ms;
@@ -1264,12 +1266,7 @@ object frame = { ...
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-		        #max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-            }
+            call raise_stream_limit(scid,bidir,f.id);  # [1, 5, rfc9000:19.11]
 
             #  if _generating {
             #      require some_max_streams;
@@ -1300,12 +1297,7 @@ object frame = { ...
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-		        #max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-            }
+            call raise_stream_limit(scid,unidir,f.id);  # [1, 5, rfc9000:19.11]
 
             #  if _generating {
             #      require some_max_streams;
@@ -1352,6 +1344,20 @@ object frame = { ...
 # - The connection state is set to closed for the source endpoint.
 #
 
+# An application's close, type 0x1d, may not go out in an Initial or Handshake packet. A
+# frame of type 0x1c takes its place there: "A CONNECTION_CLOSE of type 0x1d MUST be
+# replaced by a CONNECTION_CLOSE of type 0x1c when sending the frame in Initial or
+# Handshake packets. Otherwise, information about the application state might be
+# revealed. Endpoints MUST clear the value of the Reason Phrase field and SHOULD use the
+# APPLICATION_ERROR code when converting to a CONNECTION_CLOSE of type 0x1c."
+# [rfc9000:10.2.3] It is read as the close that it replaces, so it is no error of QUIC.
+# In a 0-RTT or 1-RTT packet an application has its own frame, so there the code
+# APPLICATION_ERROR (0xc) stays an error.
+
+action replaces_application_close(ec:error_code,e:quic_packet_type) returns (ok:bool) = {
+    ok := ec = 0xc & (e = quic_packet_type.initial | e = quic_packet_type.handshake)
+}
+
 object frame = { ...
     object connection_close = { ...
         action handle(f:frame.connection_close,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num)
@@ -1375,7 +1381,9 @@ object frame = { ...
                 connection_closed := true;
             };
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+            if ~replaces_application_close(f.err_code,e) {
+                call handle_transport_error(f.err_code);
+            };
             call handle_h3_error(f.err_code);
 	    ...
             # if _generating {
@@ -1431,7 +1439,7 @@ object frame = { ...
             require connected(scid) & connected_to(scid) = dcid;
             require f.reason_phrase_length = f.reason_phrase.end;
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+            # The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
             call handle_h3_error(f.err_code);
             if ~_generating {
                 connection_closed := true;
@@ -2104,7 +2112,7 @@ action stream_max_data(dcid:cid,id:stream_id, e:quic_packet_type) returns (max:s
 # - Four times the aid's `initial_max_stream_id_bidi` transport
 #   parameter, if the stream is bidirectional [4].
 #
-# - The stream id parameter of any MAX_STREAM_ID frame sent by the
+# - Four times the count of any MAX_STREAMS frame sent by the
 #   aid, if it is of the same kind.
 
 action stream_id_allowed(dcid:cid,id:stream_id,e: quic_packet_type) returns (ok:bool) = {
@@ -2132,6 +2140,31 @@ action stream_id_allowed(dcid:cid,id:stream_id,e: quic_packet_type) returns (ok:
     else  {
         ok := stream_seen(dcid, id); # TODO: locally initiated streams must have been seen!
     }
+}
+
+# A MAX_STREAMS frame raises the limit on the streams of one kind that the peer of its
+# sender may open. The limit is kept under the one who gives it, as its transport
+# parameters are, and stream_id_allowed reads it there when the peer opens a stream.
+#
+# "MAX_STREAMS frames that do not increase the stream limit MUST be ignored."
+# [rfc9000:19.11]
+#
+# The solver, which picks the tester's streams, gets the last 16 bits of a count: 65536
+# would be 0. The tester keeps 65535 instead, more than it can ever open.
+
+action raise_stream_limit(giver:cid,kind:stream_kind,count:stream_id) = {
+    var limit := 0xffff if count > 0xffff else count;
+    if ~max_stream_set(giver,kind) | limit > max_stream(giver,kind) {
+        max_stream_set(giver,kind) := true;
+        max_stream(giver,kind) := limit;
+    }
+}
+
+# A test of a server says yes here for a stream that does not exist and that the
+# tester may not open, when its own STOP_SENDING names it to provoke an error.
+
+action stop_sending_in_bad_state(id:stream_id) returns (ok:bool) = {
+    ok := false
 }
 
 action stream_id_to_cid(bytes:stream_id) returns (val:cid) = {

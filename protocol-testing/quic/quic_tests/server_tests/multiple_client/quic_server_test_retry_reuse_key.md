@@ -202,6 +202,9 @@ if src = second_client.ep {
 };
 ```
             var expected_token := tls_api.upper.get_old_retry_token;
+            if expected_token.end = 0 {
+                call end_without_token;
+            };
             pkt.token := expected_token;
         } else {
             require pkt.token.end = 0;
@@ -219,6 +222,18 @@ require pkt.long -> pkt.pversion = 0xff00001e  #version 30
     };
 }
 import action show_token_retry(v:stream_data)
+
+```
+Without a stored token this test has nothing to try on the server. It then says so
+and stops before its first packet: the server is not to blame.
+
+```
+action end_without_token = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester has no stored token to send)" << std::endl;
+    exit(0);
+    >>>
+}
 
 ```
 The protocol specification describes all the events occurring the

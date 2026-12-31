@@ -241,18 +241,18 @@ around packet_event_coal_0rtt(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_pa
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     var dcid_i := pkt.dst_cid_i;
-    var scid_i := pkt.src_cid_i if pkt.long else connected_to(dcid_i);
 
     if cid_mapped(dcid_i) {
 	    dcid_i := cid_to_aid(dcid_i);
     };
+    var scid_i := pkt.src_cid_i if pkt.long else connected_to(dcid_i);
 
     # Record the packet number as latest seen
 

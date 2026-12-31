@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Panther-Ivy is a **PANTHER framework plugin** (`PluginType.TESTER`) that integrates Microsoft's IVy formal verification tool for specification-based protocol testing. It generates test traffic from formal Ivy protocol models and verifies implementation compliance against those models. The primary supported protocol is QUIC (RFC 9000).
 
-This repository is a **git submodule** of the main PANTHER project, located at `panther/plugins/services/testers/panther_ivy/`. It is also a standalone Python package (`panther_ms_ivy`, version 1.10.1).
+This repository is a **git submodule** of the main PANTHER project, located at `panther/plugins/services/testers/panther_ivy/`. It is also a standalone Python package (`panther_ms_ivy`, version 1.11.0).
 
 ## Essential Commands
 
@@ -56,12 +56,12 @@ The core class `PantherIvyServiceManager` (`panther_ivy.py`) uses a mixin compos
 
 ```
 PantherIvyServiceManager
+├── IvyOutputPatternMixin          # ivy_output_pattern_mixin.py - The tester's own result files, for the record of a run
 ├── TesterServiceManagerMixin      # Base tester interface (from PANTHER core)
 ├── ServiceManagerDockerMixin      # Docker image building (from PANTHER core)
 ├── TesterManagerEventMixin        # Event handling (from PANTHER core)
 ├── IvyCommandMixin                # ivy_command_mixin.py - Command generation (compile, run)
 ├── IvyAnalysisMixin               # ivy_analysis_mixin.py - Test output analysis
-├── IvyOutputPatternMixin          # ivy_output_pattern_mixin.py - Phase-based output file patterns
 ├── IvyProtocolAwareMixin          # ivy_protocol_aware_mixin.py - Protocol name/path resolution
 ├── IvyNetworkResolutionMixin      # ivy_network_resolution_mixin.py - Dynamic IP/service resolution
 └── ErrorHandlerMixin              # Error handling (from PANTHER core)
@@ -74,16 +74,16 @@ Commands flow through a 4-phase lifecycle matching PANTHER's execution model:
 1. **Pre-compile** (`generate_ivy_pre_compile_commands`): Network resolution, environment setup
 2. **Compile** (`generate_ivy_compile_commands`): `ivyc target=test <model>.ivy` to produce C++ binary
 3. **Runtime** (`generate_ivy_runtime_commands`): Setup before test execution
-4. **Test** (`generate_run_command`): Execute compiled test binary with parameters (seed, addresses, iterations)
+4. **Test** (`generate_run_command`): Execute compiled test binary with parameters (seed, addresses)
 
-Commands use Jinja2 templates from `templates/{protocol}/` (e.g., `client_command_structured.jinja`).
+Commands use Jinja2 templates from `templates/{protocol}/` (e.g., `client_command.jinja`).
 
 ### Protocol Model Organization
 
 Two architecture variants exist for protocol models:
 
 - **Standard**: `protocol-testing/{protocol}/` (default)
-- **APT (system models)**: `protocol-testing/apt/apt_protocols/{protocol}/` (when `use_system_models=true`)
+- **APT (system models)**: `protocol-testing/apt/apt_protocols/{protocol}/` (when `use_system_models=true`; most of its tests do not compile at present, because PANTHER does not copy the other folders of `apt/` that they include)
 
 QUIC model structure under `protocol-testing/quic/`:
 ```
@@ -103,19 +103,21 @@ A key concept: the Ivy tester's role is the **opposite** of what it tests. Testi
 
 ### Path Resolution
 
-`ivy_path_template_resolver.py` provides a template-based path system using environment variables:
-- `PANTHER_IVY_BASE_PATH`: Base for protocol models (default: `/opt/panther_ivy/protocol-testing`)
-- `PANTHER_IVY_APT_SUBPATH`: APT architecture subpath
-- `PROTOCOL_PATH`: Resolved full protocol path
+`get_protocol_model_path()` in `ivy_protocol_aware_mixin.py` gives the model's folder in the container, and `get_local_protocol_model_path()` the one on the host. Both read environment variables of the shell that starts PANTHER:
+- `PANTHER_IVY_BASE_PATH`: Base for protocol models in the container (default: `/opt/panther_ivy/protocol-testing`)
+- `PANTHER_IVY_APT_SUBPATH`: Subfolder of the attack model's copies in the container (default: `apt/apt_protocols`); on the host it is `PANTHER_IVY_LOCAL_APT_SUBPATH`
+- `PANTHER_IVY_LOCAL_BASE_PATH`: Base for protocol models on the host (default: the checkout's `protocol-testing/`)
+
+`PROTOCOL_PATH` is a variable of the tester's program. `config_schema.py` sets it to the image's standard folder, `/opt/panther_ivy/protocol-testing/<protocol>`; the variables above do not change it.
 
 ### Configuration
 
-`config_schema.py` defines `PantherIvyConfig` (extends `ServicePluginConfig`) with key fields:
+`config_schema.py` defines `PantherIvyConfig` (extends PANTHER's `ServiceConfig`) with key fields:
 - `build_mode`: Z3 compilation mode (`""`, `debug-asan`, `rel-lto`, `release-static-pgo`)
 - `test`: Name of the Ivy test to run
-- `iterations_per_test` / `internal_iterations_per_test`: Test repetition controls
-- `timeout`: Per-test timeout in seconds
-- `use_system_models`: Toggle between standard and APT model architectures
+- `internal_iterations_per_test`: Cycles of the tester in its one run. To repeat the whole test, set the test's own `iterations`: each replay then has services, a random seed and a result of its own (`prepare_replay` sets the seed)
+- `timeout`: Per-test timeout in seconds, from 1 to 86400
+- `use_system_models`: Toggle between standard and APT model architectures. `true` does not work at present (see `USAGE_EXAMPLES.md`)
 - `log_level_events` / `log_level_binary`: Debug verbosity controls
 
 Load version-specific configs from `version_configs/{protocol}/` YAML files.
@@ -140,22 +142,22 @@ Defined in `build_submodules.py`, these control Z3 and Ivy compilation:
 ### Docker
 
 Two Dockerfiles exist:
-- `Dockerfile` - Standard single-stage build
+- `Dockerfile` - Standard multi-stage build
 - `Dockerfile.buildkit` - Multi-stage BuildKit build with cross-platform support
 
 Both inherit from `panther_base_service` and install Z3, picotls, pyenv, and the Ivy package.
 
 ## Key Conventions
 
-- **Phase-based outputs**: All test outputs follow PANTHER's phase structure (`pre-compile/`, `compile/`, `runtime/`, `test/`, `artifacts/`)
+- **Phase-based outputs**: `pre-compile/`, `compile/`, `post-compile/`, `pre-run/`, `runtime/`, `post-run/` and `artifacts/` hold the phases' files; the test's `stdout.log` and `stderr.log` lie in the log folder itself
 - **Network placeholders**: Use `@{service_name:ip:decimal}` patterns resolved at runtime, not hardcoded IPs
-- **Command templates**: Do not edit `.jinja` templates directly; customize by changing data passed to them
+- **Command templates**: Add or remove an argument in the `.jinja` template; its value comes from the version configuration or the plugin
 - **Environment variables**: Protocol paths use `$PROTOCOL_PATH` and related env vars, not hardcoded paths
 - **Plugin registration**: Uses `@register_plugin` decorator with `PluginType.TESTER`
 
 ## Known Issues
 
 - First Docker build takes ~30 minutes (Z3 + Ivy compilation)
-- ARM/Apple Silicon: Z3 math errors on ARM; use `development-scp-refactor` branch
-- The `test/` directory contains Ivy language tests (`.ivy` files), not Python unit tests
+- ARM/Apple Silicon: the default Z3 (`z3_source: local`, version 4.7.1) crashes in an image for `linux/arm64`. Set `z3_source: pip` in the tester's service there; the Dockerfiles then install a `z3-solver` that works on ARM64
+- The `test/` directory contains Ivy language tests (`.ivy` files and their scripts). The Python unit tests are in `tests/`; run them from PANTHER's root, with PANTHER and its test tools installed (`pip install -e ".[tests]"`): `python -m pytest -p tests.conftest panther/plugins/services/testers/panther_ivy/tests`
 - Excluded from parent project's linting (`panther_ivy/` is a submodule)

@@ -1,5 +1,9 @@
 #lang ivy1.7
 
+# NOT USABLE YET: the tester never sends the frame that should provoke the error.
+# This file asks for a STREAM frame of length 0, and ivy_quic_client_behavior for one
+# that is longer than 0. The comment at that frame, below, names further reasons.
+
 include order
 include quic_infer
 include file
@@ -86,16 +90,15 @@ before frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) 
     }
 }
 
+# This test provokes FLOW_CONTROL_ERROR or FRAME_ENCODING_ERROR.
+
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x3) | error_fits(ec,0x7) }
+
 # Generate connection_close frames only for the environment process(es).
-#
-# Note: requiring the `err_code` is zero on non-generated frames means that
-# we stop the test if the peer reports a protocol error.
 
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_flow_control_error | is_frame_encoding_error
     }
 }
 
@@ -136,5 +139,6 @@ export tls_recv_event
 
 export action _finalize = {
     # chris TODO
-    require is_flow_control_error | is_frame_encoding_error;
+    # Only the expected close leaves an error behind: any other one has failed.
+    require ~is_no_error;
 }

@@ -314,8 +314,7 @@ requirements:
       bgp_error_subcode.type_*.handle actions -- and includes the stack files
       directly, without bgp_shim, whose implemented net.recv_tcp would add an
       entry point). Result: PASS, 10 of 10 checks evaluated and discharged
-      (invariant_init 2, invariant_preservation 8), 2.05 s; journal
-      verify_result 7683fef20b5b, G4 gate SOUND 2-of-3 (e60c9bf83da2). The
+      (invariant_init 2, invariant_preservation 8), 2.05 s. The
       per-check lines were truncated from the tool output, so this invariant's
       checks are placed by elimination: the BGP tree declares exactly two
       invariants (this one and bgp_utils/bgp_time.ivy:16), the harness exports
@@ -944,8 +943,7 @@ requirements:
     layer: fsm
     testable: true
     note: >-
-      State transition lands with Task 1; Task 2 supplies the timer it depends
-      on Author's wording: In response to the ConnectRetryTimer_Expires event
+      Author's wording: In response to the ConnectRetryTimer_Expires event
       (Event 9), the local system drops the TCP connection, restarts the
       ConnectRetryTimer, stops the DelayOpenTimer and resets the timer to zero,
       initiates a TCP connection to the other BGP peer, continues to listen for

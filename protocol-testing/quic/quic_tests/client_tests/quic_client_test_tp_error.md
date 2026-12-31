@@ -39,7 +39,7 @@ Remove the following to test this client behavior.
     tp.transport_parameters := tp.transport_parameters.append(imsib);
 
     var icid : initial_source_connection_id; #update v29
-    icid.scid := 0x1;
+    icid.scid := the_cid;
     tp.transport_parameters := tp.transport_parameters.append(icid);
     var odci : original_destination_connection_id; #update v29
     odci.dcid := client_initial_dcid;
@@ -58,6 +58,21 @@ ack_delay_exponent (0x0a):  The acknowledgement delay exponent is an
     tp.transport_parameters := tp.transport_parameters.append(acl_del);
 }
 
+```
+"An endpoint MUST treat receipt of a transport parameter with an invalid value as a
+connection error of type TRANSPORT_PARAMETER_ERROR." [rfc9000:7.4] Only the tester may
+send one here.
+
+```
+after ack_delay_exponent_allowed(scid:cid,exponent:microseconds) returns (ok:bool) {
+    ok := ok | scid = the_cid
+}
+
+```
+This test provokes TRANSPORT_PARAMETER_ERROR.
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x8) }
 
 ```
 Generate connection_close frames only for the client.
@@ -67,8 +82,6 @@ before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid)
     if _generating {
         require client.ep.addr ~= 0;
         require scid = the_cid;
-    } else {
-        require is_transport_parameter_error
     }
 }
 
@@ -116,7 +129,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_transport_parameter_error;
+    require ~is_no_error;
 }
 ```

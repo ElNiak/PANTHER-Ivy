@@ -188,7 +188,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 } else {
                     dcil = dcid_h; //dcil_long
                 }
-		        getn(res,(dcil));
+		        quic_read_cid(*this,res,dcil);
                 std::cerr << "dstID res " << res << "\n";
                 state = quic_s_scid;
             }
@@ -209,7 +209,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 } else {
                     scil = 0;
                 }
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 /*if(scil != 8) { //tricks
                 tls_field_bytes_map["scid"] = scil;
                 }*/
@@ -362,6 +362,8 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
             case quic_reset_stream_id:
             {
                 get_var_int(res);
+                if (frame_type == 0x12 || frame_type == 0x13) // max_streams
+                    res = quic_stream_limit(res);
                 state = quic_reset_err_code;
             }
             break;
@@ -439,7 +441,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
             break;
             case quic_new_connection_id_scid:
             {
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 state = quic_new_connection_id_token;
             }
             break;
