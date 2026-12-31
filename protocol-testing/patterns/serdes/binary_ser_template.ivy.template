@@ -11,9 +11,12 @@
 #   {prot}   - protocol name, lowercase (e.g., "ping", "coap", "quic")
 #   {PROT}   - protocol name, UPPERCASE (e.g., "PING", "COAP", "QUIC")
 #
+# Author writes:
+#   (none)
+#
 # Cross-references:
-#   - Pair with: binary_deser_template.ivy (deserializer counterpart)
-#   - Used by:   shim_udp_template.ivy or shim_tcp_template.ivy
+#   - Pair with: binary_deser_template.ivy.template (deserializer counterpart)
+#   - Used by:   shim_udp_template.ivy.template or shim_tcp_template.ivy.template
 #                via `instance {prot}_packet_serdes : serdes(...)`
 #   - Requires:  ivy_binary_ser_128 from Ivy runtime
 #

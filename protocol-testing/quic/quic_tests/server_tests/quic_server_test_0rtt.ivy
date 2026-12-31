@@ -6,6 +6,28 @@ include file
 include ivy_quic_shim_client
 include quic_locale
 include ivy_quic_client_behavior
+include ivy_quic_client_ends_when_answered
+
+# The early-data (0-RTT) test: the second of two connections to one server. The
+# first, quic_server_test_0rtt_stream, saved a session ticket and the server's
+# limits.
+#
+# A pass says that the server accepted early data, finished the handshake and
+# sent data, and that it lowered none of the seven limits that a client remembers
+# [rfc9000:7.4.1]. A limit that the server leaves out counts with its default: 0,
+# or 2 for active_connection_id_limit [rfc9000:18.2]. A pass does not say that
+# the server answered the request that the early data carried.
+#
+# The run is inconclusive, and says why, when it cannot test the server or shows
+# too little of it:
+# - the ticket cannot carry early data: tls_api.upper.create_0rtt ends the
+#   tester before its first packet;
+# - the server refuses the early data, as it may: see below. A violation seen
+#   up to the end of the test is still reported;
+# - the server resets every request;
+# - the server closes the connection before it has confirmed the handshake and
+#   answered every request. A close with an error of QUIC is a violation, as in
+#   every test.
 
 #
 # We fix the initial transport parameters here. TODO: In principle these
@@ -23,6 +45,7 @@ after init {
     initial_max_data_server_0rtt := tls_api.upper.get_initial_max_data();
     initial_max_stream_data_bidi_local_server_0rtt := tls_api.upper.get_initial_max_stream_data_bidi_local();
     initial_max_stream_id_bidi_server_0rtt := tls_api.upper.get_initial_max_stream_id_bidi();
+    initial_max_stream_id_uni_server_0rtt := tls_api.upper.get_initial_max_stream_id_uni();
     active_connection_id_limit_server_0rtt := tls_api.upper.get_active_connection_id_limit();
 }
 
@@ -146,6 +169,44 @@ after init {
     zero_rtt_server_test := true
 }
 
+# The server refuses the early data
+#
+# "A server rejects 0-RTT by sending the EncryptedExtensions without an
+# early_data extension. A server will always reject 0-RTT if it sends a TLS
+# HelloRetryRequest." [rfc9001:4.6.2]
+#
+# The shim has just given these bytes to the TLS layer, and the transport
+# parameters they carry are handled after this, so the checks of the remembered
+# limits see `early_data_refused`. The test ends here: what follows a refusal is
+# another exchange, in which the client starts its streams again. The checks of
+# the packet at hand still run, and then `_finalize`.
+
+action announce_refusal = {
+    <<<
+    __ivy_out << "test_inconclusive(the server refused the early data)" << std::endl;
+    >>>
+}
+
+after tls.handshake_data_event(src:ip.endpoint,dst:ip.endpoint,data:stream_data) {
+    # Not after the tester's own messages: the server has not answered them
+    if ~early_data_refused & dst_is_generated_tls(dst) {
+        early_data_refused := tls_api.upper.early_data_refused(0);
+        if early_data_refused {
+            call announce_refusal;
+            call request_test_end
+        }
+    }
+}
+
+# The tester may close the connection before every request is answered. Once the
+# packet with its CONNECTION_CLOSE frame is sent, it has nothing left to do.
+
+after packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
+    if _generating & conn_closed(the_cid) & ~queued_close(the_cid) {
+        call request_test_end
+    }
+}
+
 before frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {
     if _generating {
         require scid = the_cid;
@@ -168,6 +229,8 @@ before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid)
     if _generating {
         require conn_total_data(the_cid) > 100; # tricks
         require last_pkt_num(the_cid,quic_packet_type.one_rtt) > 5;
+        # The 0-RTT packet's number counts above, so it can hold from the start
+        require handshake_done_recv;
         require scid = the_cid;
         require f.err_code = 0;
     } else {
@@ -265,6 +328,16 @@ attribute frame.path_response.handle.weight = "5"
 export action _finalize = {
     # chris TODO
     require is_no_error;
-    require conn_total_data(the_cid) > 0;
-    require tls_handshake_finished;
+    var not_yet := close_is_being_handled;
+    if ~early_data_refused & ~not_yet {
+        var excused := shows_too_little;
+        if ~excused {
+            require conn_total_data(the_cid) > 0
+        };
+        # A server may close during the handshake
+        var closed_early := server_closed_early;
+        if ~closed_early {
+            require tls_handshake_finished
+        }
+    }
 }

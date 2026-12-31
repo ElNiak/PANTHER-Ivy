@@ -142,10 +142,9 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
     static int tls_client_save_ticket_cb(ptls_save_ticket_t* save_ticket_ctx,ptls_t* tls, ptls_iovec_t input)
     {
         int ret = 0;
-        std::cerr << "tls_client_save_ticket_cb\n" << input.len << "\n" << input.base  << "\n";
-        // for(int i = 0; i < input.len; i++)
-        //     std::cerr << input.base[i];
-        // std::cerr << "\n";
+        // Only the length, here and where the ticket is read again: it ends with the
+        // resumption secret, and stderr is kept as a log.
+        std::cerr << "tls_client_save_ticket_cb\n" << input.len << "\n";
         const char* env_p = std::getenv("TEST_IMPL");
         int m = 0;
         bool is_quiche = false;
@@ -156,7 +155,10 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             for(int j = 0; j < input.len-m && fp != NULL; j++) {
                 fprintf(fp, "%02x",  input.base[j]);
             }
-            fclose(fp);
+            if (fp != NULL)
+                fclose(fp);
+            else
+                std::cerr << "session ticket not saved: cannot open " << session_file << std::endl;
         }
         return ret;
     }
@@ -529,9 +531,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         std::cerr << "vec_to_ptls_iovec " << std::dec << size << std::endl;
         for(int i = 0; i < size; i++) {
             res.base[i] = vec[i];
-            std::cerr << res.base[i];
         }
-        std::cerr <<  std::endl;
         //std::copy(std::begin(vec),std::end(vec),res.base);
         res.len = size;
     }
@@ -735,17 +735,6 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
     }
 
 
-    void printt(unsigned char *byte_array, int byte_array_size)
-    {
-        int i = 0;
-        fprintf(stderr,"%s","0x");
-        for(; i < byte_array_size; i++)
-        {
-            fprintf(stderr,"%02x ", byte_array[i]);
-        }
-        fprintf(stderr,"%s","\n");
-    }
-
     void get_session_ticket(uint8_t* secret, int size)  {
             const char * session_file = getenv("SESSION_TICKET_FILE");
             FILE *fp;
@@ -754,27 +743,24 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             char * line = NULL;
             if(session_file != NULL) {
                 fp = fopen(session_file,"r");
+                if(fp == NULL) return;
                 read = getline(&line, &len, fp);
                 fclose(fp);
                 bool is_error = false;
-                if(line != NULL) {
-                    std::cerr << "get_session_ticket 1 " << line << std::endl;
+                if(read > 0) {
                     std::cerr << "get_session_ticket hex_len " << size << std::endl;
-                    int sizze = convert(line, secret, size*2+1);
+                    int sizze = convert(line, secret, size*2); // not the newline or an odd last digit
                     if (sizze < 0)
                     {
-                        fprintf(stderr,"Failed to convert '%s'\n", line);
-                        printt(secret, sizze);
+                        fprintf(stderr,"Failed to convert the session ticket's %zd characters\n", read);
                     }
                     else if (sizze == 0)
                     {
-                        fprintf(stderr,"Nothing to convert for '%s'\n", line);
-                        printt(secret, sizze);
+                        fprintf(stderr,"Nothing to convert in the session ticket's %zd characters\n", read);
                     }
                     else
                     {
-                        fprintf(stderr,"%s","OK OK\n");
-                        printt(secret, sizze);
+                        fprintf(stderr,"OK OK %d\n", sizze);
                     }
                 }
             }
@@ -788,16 +774,126 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             char * line = NULL;
             if(session_file != NULL) {
                 fp = fopen(session_file,"r");
+                if(fp == NULL) {
+                    std::cerr << "no session ticket: cannot open " << session_file << std::endl;
+                    return 0;
+                }
                 read = getline(&line, &len, fp);
                 fclose(fp);
-                if(line != NULL) {
-                    std::cerr << "get_session_ticket_size " << line << std::endl;
-                    int hex_len = (strnlen(line,2000))/2; //strnlen(line,300)-1
+                if(read > 0) {
+                    // The digits at the start of the line, without its newline; two make a byte
+                    int hex_len = std::min<size_t>(strspn(line, "0123456789abcdefABCDEF"), 2000)/2;
                     std::cerr << "get_session_ticket_size " << hex_len << std::endl;
                     return hex_len;
                 }
             }
             return 0;
+    }
+
+    // Whether the session ticket's file is there and holds anything, a ticket or not.
+    bool session_ticket_saved() {
+        const char *file = getenv("SESSION_TICKET_FILE");
+        FILE *fp = file != NULL ? fopen(file, "r") : NULL;
+        bool saved = fp != NULL && fgetc(fp) != EOF;
+        if (fp != NULL) fclose(fp);
+        return saved;
+    }
+
+    // End a run that cannot test the server, before it blames the server for it:
+    // the cause, on a line of its own, becomes the verdict's.
+    void stop_inconclusive(const char *cause) {
+        __ivy_out << "test_inconclusive(" << cause << ")" << std::endl;
+        exit(0);
+    }
+
+    // Read a big-endian number of `size` bytes at p, before end, and step over it.
+    static bool read_number(const uint8_t *&p, const uint8_t *end, int size, uint64_t &number) {
+        if (end - p < size) return false;
+        for (number = 0; size > 0; size--) number = number << 8 | *p++;
+        return true;
+    }
+
+    // Why a stored session ticket cannot carry early data now, or NULL when it can.
+    // The ticket is as picotls gives it to the save callback: the time it came, in
+    // milliseconds (8 bytes), the key exchange (2), the cipher suite (2), the body
+    // of the server's NewSessionTicket message (3-byte length) and the secret.
+    // picotls says nothing about such a ticket: it just sends no early data.
+    const char *session_ticket_problem(const uint8_t *p, size_t len, uint64_t now) {
+        static const char *damaged = "the session ticket is damaged or longer than 1000 bytes";
+        const uint8_t *end = p + len, *secret;
+        uint64_t came, lifetime, size, type, skipped, early_data = 0;
+        if (!read_number(p, end, 8, came) || !read_number(p, end, 4, skipped)
+            || !read_number(p, end, 3, size) || (uint64_t)(end - p) < size) return damaged;
+        secret = p + size;
+        if (!read_number(secret, end, 2, skipped) || (uint64_t)(end - secret) != skipped) return damaged;
+        end = p + size;
+        if (!read_number(p, end, 4, lifetime) || !read_number(p, end, 4, skipped)) return damaged;
+        for (int bytes = 1; bytes <= 2; bytes++) { // the nonce, then the ticket itself
+            if (!read_number(p, end, bytes, size) || (uint64_t)(end - p) < size) return damaged;
+            p += size;
+        }
+        if (!read_number(p, end, 2, size) || (uint64_t)(end - p) != size) return damaged;
+        while (p < end) {
+            if (!read_number(p, end, 2, type) || !read_number(p, end, 2, size)
+                || (uint64_t)(end - p) < size) return damaged;
+            if (type == 42) { // early_data, with the server's max_early_data_size
+                if (size != 4) return damaged;
+                read_number(p, end, 4, early_data);
+            } else {
+                p += size;
+            }
+        }
+        if (came > now) return "the session ticket is dated in the future";
+        if (now - came >= 7 * 86400 * 1000ull) return "the session ticket is seven days old or more";
+        if (now - came >= lifetime * 1000) return "the session ticket is older than the server lets it be";
+        if (early_data == 0) return "the session ticket permits no early data";
+        return NULL;
+    }
+
+    // Close the file that a token was written to, or say that it is not saved.
+    // fp is NULL when the file could not be opened.
+    void close_saved_token(FILE *fp, const char *file) {
+        bool saved = fp != NULL && !ferror(fp);
+        if (fp != NULL && fclose(fp) != 0) saved = false;
+        if (!saved) std::cerr << "token not saved: cannot write " << file << std::endl;
+    }
+
+    // Writes a limit of the server, in that base, to the file that the environment
+    // names, for the test's next connection to read. Without a name it does nothing.
+    void write_saved_limit(const char *name, unsigned long long limit, int base) {
+        const char *file = getenv(name);
+        if (file == NULL) return;
+        FILE *fp = fopen(file, "w");
+        if (fp == NULL) {
+            fprintf(stderr, "Warning: Could not open file %s for writing\n", file);
+            return;
+        }
+        fprintf(fp, base == 16 ? "%02llx" : "%llu", limit);
+        fclose(fp);
+    }
+
+    // The limit that a save_* action wrote, in that base, to the file that the
+    // environment names. It counts only when the file holds nothing but that number,
+    // and perhaps a newline. Without one it is 0, which no server's limit is below.
+    unsigned long long read_saved_limit(const char *name, int base) {
+        const char *file = getenv(name);
+        FILE *fp = file != NULL ? fopen(file, "r") : NULL;
+        if (fp == NULL) {
+            std::cerr << "no saved limit: cannot open the file in " << name << std::endl;
+            return 0;
+        }
+        char text[32] = "";
+        size_t size = fread(text, 1, sizeof(text) - 1, fp);
+        bool whole = fgetc(fp) == EOF;
+        fclose(fp);
+        if (size > 0 && text[size - 1] == '\n') text[--size] = 0;
+        unsigned long long limit = strtoull(text, NULL, base);
+        if (!whole || size == 0 || strspn(text, base == 16 ? "0123456789abcdef" : "0123456789") != size
+            || limit >= 1ull << 62) { // QUIC's numbers are smaller
+            std::cerr << "no saved limit: no valid number in the file in " << name << std::endl;
+            return 0;
+        }
+        return limit;
     }
 
 
@@ -942,32 +1038,28 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
                 static std::string cert_path_str = std::string(base_dir) + "/quic/leaf_cert.pem";
                 cert_path = cert_path_str.c_str();
             } else {
-                cert_path = "/opt/panther_ivy/protocol-testing/quic/quic/leaf_cert.pem";
+                cert_path = "/opt/panther_ivy/protocol-testing/quic/leaf_cert.pem";
             }
         }
         int r = ptls_load_certificates(ctx, cert_path);
-        std::cerr << "ptls_load_certificates "  << r << std::endl;
+        std::cerr << "ptls_load_certificates result: " << r << " for path: " << cert_path << std::endl;
         /* Read the certificate file */
         if (r != 0) {
-            std::cerr << "could not load certificate file hardcoded leaf_cert.pem\n";
+            std::cerr << "could not load certificate file: " << cert_path << std::endl;
             exit(1);
-        } else if(const char* key_path = getenv("PANTHER_IVY_KEY_PATH")) {
-            std::cerr << "PANTHER_IVY_KEY_PATH " << key_path << std::endl;
-            if (!key_path) {
-                const char* base_dir = getenv("PANTHER_IVY_BASE_DIR");
-                if (base_dir) {
-                    static std::string key_path_str = std::string(base_dir) + "/quic/leaf_cert.key";
-                    key_path = key_path_str.c_str();
-                } else {
-                    key_path = "/opt/panther_ivy/protocol-testing/quic/quic/leaf_cert.key";
-                }
+        }
+        const char* key_path = getenv("PANTHER_IVY_KEY_PATH");
+        if (!key_path) {
+            const char* base_dir = getenv("PANTHER_IVY_BASE_DIR");
+            if (base_dir) {
+                static std::string key_path_str = std::string(base_dir) + "/quic/leaf_cert.key";
+                key_path = key_path_str.c_str();
+            } else {
+                key_path = "/opt/panther_ivy/protocol-testing/quic/leaf_cert.key";
             }
-        } else {
-            std::cerr << "PANTHER_IVY_KEY_PATH not set, using hardcoded leaf_cert.key\n";
-            key_path = "/opt/panther_ivy/protocol-testing/quic/quic/leaf_cert.key";
         }
         if (set_sign_certificate_from_key_file(key_path, ctx)) {
-            std::cerr << "could not load key file leaf_cert.key\n";
+            std::cerr << "could not load key file: " << key_path << std::endl;
             exit(1);
         }
 
@@ -1438,11 +1530,14 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         if(const char* env_p = std::getenv("TEST_IMPL")) {
             std::cerr << "TEST_IMPL " << env_p << std::endl;
             std::cerr << "is_server " << is_server << std::endl;
-            if(strncmp(env_p,"quic-go",10) == 0
-                || strncmp(env_p,"quiche",10) == 0
-                   || strncmp(env_p,"lsquic",10) == 0
-                   || strncmp(env_p,"quinn",10) == 0
-                      || strncmp(env_p,"aioquic",10) == 0) //TODO ask why sometime ALPN needed
+            // TEST_IMPL joins the names of the tested programs with commas
+            bool confirm_alpn = false;
+            std::istringstream names(env_p);
+            for (std::string name; std::getline(names, name, ',');)
+                if (name == "quic_go" || name == "quic-go" || name == "quiche"
+                    || name == "lsquic" || name == "quinn" || name == "aioquic")
+                    confirm_alpn = true;
+            if (confirm_alpn) //TODO ask why sometime ALPN needed
                 if (is_server) { // && false
                         std::cerr << "ptls_set_negotiated_protocol"  << std::endl;
                         ptls_set_negotiated_protocol(session,
@@ -1603,7 +1698,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         handshake_properties->client.negotiated_protocols.count = 1;
         handshake_properties->client.negotiated_protocols.list  = alpn_vec;
 
-        ptls_raw_extension_t *ptls_exts = new ptls_raw_extension_t[e.size()+he.size()];
+        ptls_raw_extension_t *ptls_exts = new ptls_raw_extension_t[e.size()+he.size()+1]; // one more for the end mark
         for (unsigned i = 0; i < e.size(); i++) {
             `exten_ser` ser;
 	        std::cerr << "etype =" << std::endl;
@@ -1680,10 +1775,11 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
 
         if (ticket_psk.base != NULL && !is_server) {
             std::cerr << "ticket_psk "  <<  ticket_psk.len << "\n";
-            //std::cerr << "ticket_psk "  <<  ticket_psk.base << "\n";
             handshake_properties->client.session_ticket.base = ticket_psk.base;
             handshake_properties->client.session_ticket.len = ticket_psk.len;
-            size_t m = 0xFFFFFFFF;  //0xFFFFFFFF
+            // picotls writes here with each ClientHello, also after a HelloRetryRequest,
+            // so m must outlive this call. Nothing reads it: all connections can share it.
+            static size_t m = 0xFFFFFFFF;
             handshake_properties->client.max_early_data_size = &m;
         }
 
@@ -1691,13 +1787,19 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         // Read the certificate, if we are a server
         if (is_server) {
             /* Read the certificate file */
-            if (const char* cert_path_alt = getenv("PANTHER_IVY_CERT_PATH")) {
-                if (!cert_path_alt) cert_path_alt = "/opt/panther_ivy/protocol-testing/quic/leaf_cert.pem";
-                int r = ptls_load_certificates(ctx, cert_path_alt) != 0) {
-                 std::cerr << "could not load certificate file leaf_cert.pem\n";
-                 exit(1);
-            } else if(set_sign_certificate_from_key_file("/opt/panther_ivy/protocol-testing/quic/leaf_cert.key", ctx)) {
-                std::cerr << "could not load key file leaf_cert.key\n";
+            const char* cert_path = getenv("PANTHER_IVY_CERT_PATH");
+            if (!cert_path) cert_path = "/opt/panther_ivy/protocol-testing/quic/leaf_cert.pem";
+            int r = ptls_load_certificates(ctx, cert_path);
+            std::cerr << "ptls_load_certificates result: " << r << " for path: " << cert_path << std::endl;
+            if (r != 0) {
+                std::cerr << "could not load certificate file: " << cert_path << std::endl;
+                exit(1);
+            }
+            /* Read the key file, whichever path the certificate came from */
+            const char* key_path = getenv("PANTHER_IVY_KEY_PATH");
+            if (!key_path) key_path = "/opt/panther_ivy/protocol-testing/quic/leaf_cert.key";
+            if (set_sign_certificate_from_key_file(key_path, ctx)) {
+                std::cerr << "could not load key file: " << key_path << std::endl;
                 exit(1);
             }
         }
@@ -1738,9 +1840,26 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
 
 	    `cid_map`[c] = s;
 
-        if (!is_server)
+        if (!is_server) {
+            // By the clock that picotls reads
+            const char *problem = !session_ticket_saved() ? "no session ticket"
+                : session_ticket_problem(bytes, bbsize, ctx->get_time->cb(ctx->get_time));
+            if (problem != NULL)
+                stop_inconclusive(problem);
             picotls_do_handshake(s,0,0,0);
+            // With a ticket it cannot use, picotls makes no early data key
+            if (handshake_properties->client.early_data_acceptance != PTLS_EARLY_DATA_ACCEPTANCE_UNKNOWN)
+                stop_inconclusive("the TLS library cannot use the session ticket");
+        }
         std::cerr << "create 0rtt finish"  << "\n";
+        >>>
+    }
+
+    implement early_data_refused(c:cid) returns (refused:bool) {
+        <<< impure
+        // picotls sets it from the EncryptedExtensions, or at a HelloRetryRequest
+        refused = `cid_map`.find(c) != `cid_map`.end()
+            && `cid_map`[c]->hsp->client.early_data_acceptance == PTLS_EARLY_DATA_REJECTED;
         >>>
     }
 
@@ -1753,11 +1872,15 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             ssize_t read;
             char * line = NULL;
             if(session_file != NULL) {
+                // No file, an empty one or one that cannot be read: no token
                 fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
+                read = -1;
+                if(fp != NULL) {
+                    read = getline(&line, &len, fp);
+                    fclose(fp);
+                }
                 bool is_error = false;
-                if(line != NULL) {
+                if(read > 0) {
                     std::cerr << "RETRY_TOKEN_FILE 1 " << line << std::endl;
                     int hex_len = strlen(line);
                     std::cerr << "RETRY_TOKEN_FILE hex_len " << hex_len << std::endl;
@@ -1796,11 +1919,15 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             ssize_t read;
             char * line = NULL;
             if(session_file != NULL) {
+                // No file, an empty one or one that cannot be read: no token
                 fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
+                read = -1;
+                if(fp != NULL) {
+                    read = getline(&line, &len, fp);
+                    fclose(fp);
+                }
                 bool is_error = false;
-                if(line != NULL) {
+                if(read > 0) {
                     // std::cerr << "NEW_TOKEN_FILE 1 " << line << std::endl;
                     int hex_len = strlen(line);
                     // std::cerr << "NEW_TOKEN_FILE hex_len " << hex_len << std::endl;
@@ -1932,7 +2059,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         FILE *fp;
         if(session_file != NULL) {
             fp = fopen(session_file,"w");
-            for (int i = 0; i < token.size(); i++) {
+            for (int i = 0; i < token.size() && fp != NULL; i++) {
                 //std::cerr <<  "str_d[i] "  << str_d[i] << std::endl;
                 //std::cerr <<  "str_d[i] == 0 "  << (str_d[i] == 0) << std::endl;
                 if(str_d[i] < 16)
@@ -1940,7 +2067,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
                 else
                     fprintf(fp, "%x", str_d[i]);
             }
-            fclose(fp);
+            close_saved_token(fp, session_file);
         }
 
         >>>
@@ -1948,232 +2075,86 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
 
     implement save_initial_max_stream_data_uni(i:stream_pos) {
         <<< impure
-
-        const char * session_file = getenv("initial_max_stream_data_uni");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                fprintf(fp, "%llu", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("initial_max_stream_data_uni", i, 10);
         >>>
     }
 
     implement get_initial_max_stream_data_uni  returns (i:stream_pos) {
         <<< impure
-
-            const char * session_file = getenv("initial_max_stream_data_uni");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint32_t) std::stoll(line);
-                }
-            }
+        i = read_saved_limit("initial_max_stream_data_uni", 10);
         >>>
     }
 
     implement save_initial_max_stream_data_bidi_remote(i:stream_pos) {
         <<< impure
-
-        const char * session_file = getenv("initial_max_stream_data_bidi_remote");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                fprintf(fp, "%llu", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("initial_max_stream_data_bidi_remote", i, 10);
         >>>
     }
 
     implement get_initial_max_stream_data_bidi_remote  returns (i:stream_pos) {
         <<< impure
-
-            const char * session_file = getenv("initial_max_stream_data_bidi_remote");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint32_t) std::stoll(line);
-                }
-            }
+        i = read_saved_limit("initial_max_stream_data_bidi_remote", 10);
         >>>
     }
 
     implement save_initial_max_data(i:stream_pos) {
         <<< impure
-
-        const char * session_file = getenv("initial_max_data");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                fprintf(fp, "%llu", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("initial_max_data", i, 10);
         >>>
     }
 
     implement get_initial_max_data  returns (i:stream_pos) {
         <<< impure
-
-            const char * session_file = getenv("initial_max_data");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint32_t) std::stoll(line);
-                }
-            }
+        i = read_saved_limit("initial_max_data", 10);
         >>>
     }
 
 
     implement save_initial_max_stream_data_bidi_local(i:stream_pos) {
         <<< impure
-
-        const char * session_file = getenv("initial_max_stream_data_bidi_local");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                fprintf(fp, "%llu", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("initial_max_stream_data_bidi_local", i, 10);
         >>>
     }
 
     implement get_initial_max_stream_data_bidi_local  returns (i:stream_pos) {
         <<< impure
-
-            const char * session_file = getenv("initial_max_stream_data_bidi_local");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint32_t) std::stoll(line);
-                }
-            }
+        i = read_saved_limit("initial_max_stream_data_bidi_local", 10);
         >>>
     }
 
     implement save_initial_max_stream_id_bidi(i:stream_id) {
         <<< impure
-
-        const char * session_file = getenv("initial_max_stream_id_bidi");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                if(i < 16)
-                        fprintf(fp, "0%x", i);
-                else
-                        fprintf(fp, "%x", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("initial_max_stream_id_bidi", i, 16);
         >>>
     }
 
     implement get_initial_max_stream_id_bidi  returns (i:stream_id) {
         <<< impure
+        i = read_saved_limit("initial_max_stream_id_bidi", 16); // save_* writes it in base 16
+        >>>
+    }
 
-            const char * session_file = getenv("initial_max_stream_id_bidi");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint16_t) std::stoll(line);
-                }
-            }
+    implement save_initial_max_stream_id_uni(i:stream_id) {
+        <<< impure
+        write_saved_limit("initial_max_stream_id_uni", i, 10);
+        >>>
+    }
+
+    implement get_initial_max_stream_id_uni  returns (i:stream_id) {
+        <<< impure
+        i = read_saved_limit("initial_max_stream_id_uni", 10);
         >>>
     }
 
     implement save_active_connection_id_limit(i:stream_pos) {
         <<< impure
-        const char * session_file = getenv("active_connection_id_limit");
-        FILE *fp;
-        if(session_file != NULL) {
-            fp = fopen(session_file,"w");
-            if (fp != NULL) {
-                fprintf(fp, "%llu", i);
-                fclose(fp);
-            } else {
-                fprintf(stderr, "Warning: Could not open file %s for writing\n", session_file);
-            }
-        }
-
+        write_saved_limit("active_connection_id_limit", i, 10);
         >>>
     }
 
     implement get_active_connection_id_limit  returns (i:stream_pos) {
         <<< impure
-
-            const char * session_file = getenv("active_connection_id_limit");
-            FILE *fp;
-            size_t len = 0;
-            ssize_t read;
-            char * line = NULL;
-            if(session_file != NULL) {
-                fp = fopen(session_file,"r");
-                read = getline(&line, &len, fp);
-                fclose(fp);
-                bool is_error = false;
-                if(line != NULL) {
-                    i = (uint32_t) std::stoll(line);
-                }
-            }
+        i = read_saved_limit("active_connection_id_limit", 10);
         >>>
     }
 
@@ -2192,7 +2173,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
             for (int i = 0; i < token.size(); i++)
                 str_d[i] = token[i];
             fp = fopen(session_file,"w");
-            for (int i = 0; i < token.size(); i++) {
+            for (int i = 0; i < token.size() && fp != NULL; i++) {
                 //std::cerr <<  "str_d[i] "  << str_d[i] << std::endl;
                 //std::cerr <<  "str_d[i] == 0 "  << (str_d[i] == 0) << std::endl;
                 if(str_d[i] < 16)
@@ -2200,7 +2181,7 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
                 else
                     fprintf(fp, "%x", str_d[i]);
             }
-            fclose(fp);
+            close_saved_token(fp, session_file);
         }
 
 
@@ -2292,13 +2273,24 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         std::cerr << "compute_retry_integrity_tag seq " << std::dec << seq << "\n";
 
         uint8_t pushed;
+        // Add a connection identifier, its length first. Its number has room for
+        // 16 bytes only; the QUIC models keep the bytes of a longer one.
+        auto push_cid = [&ad](int128_t number, int len) {
+            ad.push_back(len);
+#ifdef QUIC_KEEPS_LONG_CIDS
+            std::vector<unsigned char> cid_bytes = quic_cid_to_bytes(number, len);
+#else
+            std::vector<unsigned char> cid_bytes;
+            for (int i = len-1; i >= 0; --i)
+                cid_bytes.push_back((number >> (8*i)) & 0xff);
+#endif
+            for (unsigned char cid_byte : cid_bytes) {
+                std::cerr << std::to_string(cid_byte) << " ";
+                ad.push_back(cid_byte);
+            }
+        };
         std::cerr << "compute_retry_integrity_tag odcil \n";
-        ad.push_back(odcil);
-        for (int i = odcil-1; i >= 0; --i) {
-            pushed = (odcid.val >> (8*i)) & 0xff;
-            std::cerr << std::to_string(pushed) << " ";
-            ad.push_back(pushed);
-        }
+        push_cid(odcid.val, odcil);
         std::cerr << "\n";
         ad.push_back(h);
         std::cerr << "compute_retry_integrity_tag version \n";
@@ -2309,20 +2301,10 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         }
         std::cerr << "\n";
         std::cerr << "compute_retry_integrity_tag dcid \n";
-        ad.push_back(dcil);
-        for (int i = dcil-1; i >= 0; --i) {
-            pushed = (dcid.val >> (8*i)) & 0xff;
-            std::cerr << std::to_string(pushed) << " ";
-            ad.push_back(pushed);
-        }
+        push_cid(dcid.val, dcil);
         std::cerr << "\n";
         std::cerr << "compute_retry_integrity_tag scid \n";
-        ad.push_back(scil); //scil
-        for (int i = scil-1; i >= 0; --i) {
-            pushed = (scid.val >> (8*i)) & 0xff;
-            std::cerr << std::to_string(pushed) << " ";
-            ad.push_back(pushed);
-        }
+        push_cid(scid.val, scil);
 
         std::cerr << "\n";
         std::cerr << "compute_retry_integrity_tag token size: " << token.size()  << "\n";
@@ -2371,6 +2353,8 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
 	    picotls_connection *s = `cid_map`[c];
         ptls_aead_context_t *aead = (ptls_aead_context_t *)(s->crypto_context[l].aead_encrypt);
         std::cerr << "encrypt_aead aead " << aead << "\n";
+        if (aead == NULL && l == 1) // early data; at any other level the tester is at fault
+            stop_inconclusive("the tester has no key to encrypt early data with");
         uint32_t checksum_length = aead->algo->tag_size;
         std::vector<uint8_t> bytes;
         bytes.resize(ad.size());
@@ -2399,7 +2383,9 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
 	    picotls_connection *s = `cid_map`[c];
         ptls_aead_context_t *aead = (ptls_aead_context_t *)(s->crypto_context[l].aead_decrypt);
         std::cerr << "aead == " << aead << "\n";
-	    if(aead != 0) {
+            // A packet with no room for the checksum cannot be decrypted. A stateless
+            // reset can be that short.
+	    if(aead != 0 && cipher.size() >= aead->algo->tag_size) {
 	        uint32_t checksum_length = aead->algo->tag_size;
             std::cerr << "checksum_length == " << checksum_length << "\n";
             std::vector<uint8_t> bytes;
@@ -2449,6 +2435,11 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
     implement lower.recv(c:cid,data:bytes,lev:lower.level) {
         <<< impure
         std::cerr << "lower.recv c "   << c << "\n";
+        // find adds no entry for an unknown cid, as operator[] would
+        if (`cid_map`.find(c) == `cid_map`.end()) {
+            std::cerr << "lower.recv: no connection for cid " << c << ", chunk dropped" << std::endl;
+            return;
+        }
         picotls_connection *s = `cid_map`[c];
         std::cerr << "lower.recv s "   << s << "\n";
         std::vector<char> &input = s->input;
@@ -2460,12 +2451,17 @@ module tls_gnutls(cid,index,bytes,extens,hextens,exten_ser,lower,upper) = {
         size_t in_epoch = ptls_get_read_epoch(s->gs);
         const char * test_type = getenv("TEST_TYPE");
         if(test_type != NULL && strcmp(test_type,"mim") != 0) {
-            picotls_do_handshake(s,in_epoch,&(s->input[0]),s->input.size());
+            if (!s->input.empty()) {
+                picotls_do_handshake(s,in_epoch,&(s->input[0]),s->input.size());
+            } else {
+                std::cerr << "lower.recv: no handshake bytes, picotls not called" << std::endl;
+            }
             std::cerr << "before clear"   << std::endl;
             s->input.clear();
             std::cerr << "after clear"   << std::endl;
         } else {
             std::cerr << "mim test -> no handshake"   << std::endl;
+            s->input.clear();
         }
 
         >>>

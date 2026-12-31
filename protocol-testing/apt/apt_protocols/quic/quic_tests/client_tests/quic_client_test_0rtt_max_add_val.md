@@ -105,7 +105,8 @@ before quic_frame.new_token.handle(f:quic_frame.new_token,scid:cid,dcid:cid,e:qu
     if _generating {
         require client.ep.addr ~= 0;
         require scid = the_cid;
-        require f.length = 1; # TODO bug for > 1
+        require f.length = 1;
+        require f.data.end = f.length;
     }
 }
 

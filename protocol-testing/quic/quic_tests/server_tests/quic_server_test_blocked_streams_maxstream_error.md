@@ -1,4 +1,8 @@
 
+NOT USABLE YET: what the tester sends is no error, so no peer has to close for it.
+The limit in its STREAMS_BLOCKED frame is 2^57-1, and only a value above 2^60 is an
+error [rfc9000:19.14].
+
 ```
 include order
 include quic_infer
@@ -47,17 +51,18 @@ before frame.streams_blocked.handle(f:frame.streams_blocked,scid:cid,dcid:cid) {
 
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes FRAME_ENCODING_ERROR or STREAM_LIMIT_ERROR.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x7) | error_fits(ec,0x4) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_frame_encoding_error | is_stream_limit_error
     }
 }
 
@@ -107,7 +112,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_frame_encoding_error | is_stream_limit_error;
+    require ~is_no_error;
 }
 ```

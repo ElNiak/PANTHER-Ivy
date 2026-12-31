@@ -9,11 +9,13 @@ regex patterns, crash indicators, and role utilities.
 """
 
 from .._shared import (  # relative import: api/ -> parent package -> _shared.py
+    ASSERTION_FAILED_PATTERN,
     ASSUMPTION_FAILED_PATTERN,
     CRASH_INDICATORS_IUT,
     CRASH_INDICATORS_TESTER,
     PROTOCOL_ACTIVITY_PATTERN,
     TEST_COMPLETED_PATTERN,
+    VERDICT_INCONCLUSIVE,
     VERDICT_IUT_CRASH,
     VERDICT_NON_COMPLIANT,
     VERDICT_NO_VIOLATION_FOUND,
@@ -22,15 +24,20 @@ from .._shared import (  # relative import: api/ -> parent package -> _shared.py
     classify_endpoint_type,
     detect_role,
     determine_verdict,
+    is_unset_seed,
     oppose_role,
+    pick_seed,
+    seed_warning,
 )
 
 __all__ = [
+    "ASSERTION_FAILED_PATTERN",
     "ASSUMPTION_FAILED_PATTERN",
     "CRASH_INDICATORS_IUT",
     "CRASH_INDICATORS_TESTER",
     "PROTOCOL_ACTIVITY_PATTERN",
     "TEST_COMPLETED_PATTERN",
+    "VERDICT_INCONCLUSIVE",
     "VERDICT_IUT_CRASH",
     "VERDICT_NON_COMPLIANT",
     "VERDICT_NO_VIOLATION_FOUND",
@@ -39,5 +46,8 @@ __all__ = [
     "classify_endpoint_type",
     "detect_role",
     "determine_verdict",
+    "is_unset_seed",
     "oppose_role",
+    "pick_seed",
+    "seed_warning",
 ]

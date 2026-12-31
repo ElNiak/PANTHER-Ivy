@@ -47,7 +47,7 @@ ack_delay_exponent (0x0a):  The acknowledgement delay exponent is an
 
 ```
     var acl_del : ack_delay_exponent;
-    acl_del.exponent_8 := greater_microsecs(21);
+    acl_del.exponent_8 := greater_microseconds(20);
     require acl_del.exponent_8 > 20; # useless generating now working here
     tp.transport_parameters := tp.transport_parameters.append(acl_del);
 }

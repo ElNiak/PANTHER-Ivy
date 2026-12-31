@@ -1,5 +1,5 @@
 version: "draft29"
-commit: "production"
+commit: "development-http"
 dependencies:
   - name: "picotls"
     url: "https://github.com/h2o/picotls.git"
@@ -13,8 +13,10 @@ parameters:
     value: "quic_tests/"
     description: "Directory where the Ivy QUIC tests are stored (default: quic_tests/)"
   seed:
-    value: "0"
-    description: "Seed for the random generator (default: 0)"
+    value: 0
+    # A seed repeats the tester's random draws, not the whole run: the timing of
+    # the packets, the encryption keys and each new compile of the tester differ
+    description: "Seed of the tester's random draws, from 1 to 2147483647 (default: 0, a new one for each run, which PANTHER logs)"
   the_cid:
     value: "1"
     description: "Client Initial connection ID (default: 0)"
@@ -22,11 +24,11 @@ parameters:
     value: 4443
     description: "Server port (default: 4443)"
   iversion:
-    value: 1
-    description: "Initial version (default: 1)"
+    value: 29
+    description: "Initial version (default: 29)"
   server_addr:
-    value: 0x7F000001
-    description: "Server address (default: 0x7F000001)"
+    value: "@{server_service:ip:decimal}"
+    description: "Server address (dynamically resolved based on network environment)"
   server_cid:
     value: "10"
     description: "Server connection ID (default: 0)"
@@ -37,22 +39,38 @@ parameters:
     value: 4444
     description: "Client port alternative (default: 4444)"
   client_addr:
-    value: 0x7F000001
-    description: "Client address (default: 0x7F000001)"
+    value: "@{client_service:ip:decimal}"
+    description: "Client address (dynamically resolved based on network environment)"
+  # The early-data test, quic_server_test_0rtt, makes two connections to one
+  # server. Its second one takes the four values that end in _2 in place of the
+  # ones above: the first connection is never closed, so with the same ports and
+  # connection IDs the server could take the second one's packets for it.
+  the_cid_2:
+    value: "2"
+    description: "Client Initial connection ID of the second connection"
+  server_cid_2:
+    value: "11"
+    description: "Server connection ID of the second connection"
+  client_port_2:
+    value: 4999
+    description: "Client port of the second connection"
+  client_port_alt_2:
+    value: 4446
+    description: "Client port alternative of the second connection"
 server:
   the_cid: "1"
-  iversion: "1"
+  iversion: "29"
   server_port: 4443
-  server_addr: 0x7F000001
+  server_addr: "@{server_service:ip:decimal}"
   server_cid: "10"
   client_port: 4997
   client_port_alt: 4444
-  client_addr: 0x7F000001
-  initial_version: "29"
+  client_addr: "@{client_service:ip:decimal}"
+  initial_version: "ff00001d"
   protocol:
     alpn:
       param: "-a"
-      value: "hq-interop"
+      value: "hq-29"
     additional_parameters: "-l - -n servername -D -L"
   binary:
     dir: "PANTHER_IVY_INSTALL_DIR/protocol-testing/"
@@ -66,15 +84,15 @@ server:
   certificates:
     cert:
       param: "-c"
-      file: "/opt/certs/cert.pem"
+      file: "PANTHER_IVY_CERT_PATH"
       local_file: "config/certs/cert.pem"
     key:
       param: "-k"
-      file: "/opt/certs/key.pem"
+      file: "PANTHER_IVY_KEY_PATH"
       local_file: "config/certs/key.pem"
   ticket_file:
     param: "-T"
-    file: "/opt/ticket/ticket.key"
+    file: "PANTHER_IVY_TICKET_PATH"
     local_file: "config/tls_keys/"
   logging:
     log_path: "/app/logs/server.log"
@@ -97,11 +115,11 @@ server:
       description: "Test QUIC client unknown transport parameter"
 
 client:
-  initial_version: "29"
+  initial_version: "ff00001d"
   protocol:
     alpn:
       param: "-a"
-      value: "hq-interop"
+      value: "hq-29"
     additional_parameters: "-l - -D -L"
   binary:
     dir: "PANTHER_IVY_INSTALL_DIR/protocol-testing/"
@@ -115,15 +133,15 @@ client:
   certificates:
     cert:
       param: "-c"
-      file: "/opt/certs/cert.pem"
+      file: "PANTHER_IVY_CERT_PATH"
       local_file: "config/certs/cert.pem"
     key:
       param: "-k"
-      file: "/opt/certs/key.pem"
+      file: "PANTHER_IVY_KEY_PATH"
       local_file: "config/certs/key.pem"
   ticket_file:
     param: "-T"
-    file: "/opt/ticket/ticket.key"
+    file: "PANTHER_IVY_TICKET_PATH"
     local_file: "config/tls_keys/"
   logging:
     log_path: "/app/logs/client.log"

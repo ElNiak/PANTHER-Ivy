@@ -36,6 +36,18 @@ TODO: ignore duplicate frames.
     call show_seqnum(sq);
 
 ```
+The peer may send to any ID that it was given in a NEW_CONNECTION_ID frame: "An
+endpoint can change the connection ID it uses for a peer to another available one
+at any time during the connection." [rfc9000:5.1.2] From here on `dcid` is the ID of
+the connection, as in the rules of the packet. An ID that nobody gave, or that the
+peer has retired, stays as it is, and the rules refuse it.
+
+```
+    if cid_mapped(dcid) {
+        dcid := cid_to_aid(dcid);
+    };
+
+```
 On short headers, the scid is not given, so we use the recorded value
 
 ```

@@ -91,8 +91,17 @@ object bgp_ser_update = {}
             {
                 std::cerr << "bgp_s_wr_l 1\n";
                 setn(res,1);
-                route_prefix_len = res;
-                std::cerr << "route_prefix_len = " << route_prefix_len << "\n";
+                // The Length octet is in BITS; the prefix that follows is in
+                // OCTETS, padded "with enough trailing bits to make the end of
+                // the field fall on an octet boundary" [rfc4271:4.3]. Count the
+                // prefix down in octets, ceil(bits/8). Counting the bit value
+                // down once per octet left /24 at 21 after its 3 octets, so the
+                // state never left bgp_s_wr_prefix and every later field was
+                // written one octet wide (run 2026-10-21_14-23-05).
+                route_prefix_len = ((int)res + 7) / 8;
+                // Withdrawn Routes Length counts this Length octet too.
+                withdraw_routes_len -= 1;
+                std::cerr << "route_prefix_len (octets) = " << route_prefix_len << "\n";
                 state = bgp_s_wr_prefix;
             }
             break;
@@ -233,7 +242,18 @@ object bgp_ser_update = {}
             case bgp_s_net_info:
             {
                 std::cerr << "bgp_s_net_info 1\n";
-                setn(res,1);
+                // The model uses NLRI len = 0 for "no NLRI" (it cannot express
+                // a /0 default route). An absent NLRI is ZERO octets: [rfc4271:4.3]
+                // "The length, in octets, of the Network Layer Reachability
+                // Information is not encoded explicitly, but can be calculated
+                // as: UPDATE message Length - 23 - Total Path Attributes Length
+                // - Withdrawn Routes Length". Writing the Length octet anyway
+                // put a 24th octet on a frame whose header says 23
+                // (run 2026-10-21_14-11-43). Matches the header formula in
+                // ivy_bgp_speaker_behavior.ivy, which budgets 1 + prefix octets
+                // only when len > 0.
+                if (res > 0)
+                    setn(res,1);
                 route_prefix_len_2 = res;
                 state = bgp_s_net_info_pref;
                 std::cerr << "route_prefix_len_2 = " << route_prefix_len_2 << "\n";
@@ -451,13 +471,19 @@ object bgp_ser_update = {}
                 state = bgp_s_path_len;
             }
             if (state == bgp_s_wr_prefix) {
-                if (route_prefix_len == 0) {
-                    if(withdraw_routes_len == 0){
-                        state = bgp_s_path_len;
-                    }
-                    else{
-                        state = bgp_s_wr_l;
-                    }
+                // The only list that closes in bgp_s_wr_prefix is one withdrawn
+                // route's prefix octets, so its close ends that route whatever
+                // the counter says; leave unconditionally, or a prefix whose
+                // octet count disagrees with its Length strands the state here
+                // again. The counters only decide where to go and log drift.
+                if (route_prefix_len != 0)
+                    std::cerr << "ser wr_prefix: prefix octets disagree with Length by "
+                              << route_prefix_len << "\n";
+                if (withdraw_routes_len <= 0) {
+                    state = bgp_s_path_len;
+                }
+                else {
+                    state = bgp_s_wr_l;
                 }
             }
             if (state == bgp_s_path_attr) {

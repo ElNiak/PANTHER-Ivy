@@ -522,9 +522,9 @@ require stream_seen(dcid,f.id);  # [8]
 ```
             require stream_id_allowed(dcid,f.id,e);  # [4]
 	    ...
-            if ~_generating {
-                call handle_transport_error(f.err_code);
-            };
+```
+The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
+```
             call enqueue_frame(scid,f,e,false,seq_num);
         }
     }
@@ -577,13 +577,20 @@ require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_h
             require ~conn_closed(scid);  # [5]
             require connected(scid) & connected_to(scid) = dcid;
             if ~_generating { # For tests
-                require stream_seen(dcid,f.id);  # [8]
+```
+A client may stop the answer to its own request before any of it came:
+"For bidirectional streams initiated by a peer, receipt of a
+MAX_STREAM_DATA or STOP_SENDING frame for the sending part of the
+stream also creates the receiving part." [rfc9000:3.2]
+```
+                var senders_own := get_stream_kind(f.id) = bidir & (is_client(scid) <-> get_stream_role(f.id) = role.client);
+                require stream_seen(dcid,f.id) | senders_own;  # [8]
                 require stream_id_allowed(dcid,f.id,e);  # [4]
             };
 	    ...
-            if ~_generating {
-                call handle_transport_error(f.err_code);
-            };
+```
+The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
+```
             stream_seen(scid,f.id) := true;
 ```
 receiving_ready := true;
@@ -597,12 +604,12 @@ receiving_ready := true;
 
 ##### max_streams event
 
-max_streams frames cause the maximum stream id to be set.
-The receiver of the max stream id may use stream ids up to and including
-the given maximum. Bit 1 of the stream id (the next-to-least significant)
-determines whether the limit is set for unidirectional or bidirectional
-streams. A max stream id containing a stream id lower than the current
-maximum is allowed and ignored.
+max_streams frames raise the number of streams that their receiver may open.
+The field is a count: "Only streams with a stream ID less than "(max_streams * 4
++ first_stream_id_of_type)" can be opened" [rfc9000:4.6]. The type of the frame
+determines whether the limit is for bidirectional (0x12, max_streams) or for
+unidirectional streams (0x13, max_streams_bidi, in spite of its name). A limit
+that is lower than the current one is allowed and ignored.
 
 Requirements:
 
@@ -618,10 +625,7 @@ chris
 
 Effects:
 
-- The maximum stream id is set [1].
-
-QUESTION: must the stream id's be less than the max or less than or equal?
-Picoquic seems to think less than, but the is not clear in the draft.
+- The limit that the sender gives is raised [1].
 
 var some_max_streams : bool;
  var ms;
@@ -648,14 +652,7 @@ require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_h
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-```
-max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-```
-            }
+            call raise_stream_limit(scid,bidir,f.id);  # [1, 5, rfc9000:19.11]
 
 ```
  if _generating {
@@ -692,14 +689,7 @@ require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_h
 };
             require ~conn_closed(scid);  # [2]
 
-            var kind := bidir;
-            if ~ (max_stream_set(dcid,kind) & f.id < max_stream(dcid,kind)) { #[5]
-                max_stream_set(dcid,kind) := true;
-                max_stream(dcid,kind) := f.id; #  [1]
-```
-max_stream_id(dcid,kind) := cid_to_stream_id(f.id);
-```
-            }
+            call raise_stream_limit(scid,unidir,f.id);  # [1, 5, rfc9000:19.11]
 
 ```
  if _generating {
@@ -775,7 +765,9 @@ require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_h
                 connection_closed := true;
             };
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+            if ~replaces_application_close(f.err_code,e) {
+                call handle_transport_error(f.err_code);
+            };
 	    ...
 ```
 if _generating {
@@ -840,7 +832,9 @@ require ~need_sent_ack_eliciting_application_packet & ~need_sent_ack_eliciting_h
             require connected(scid) & connected_to(scid) = dcid;
             require f.reason_phrase_length = f.reason_phrase.end;
             conn_closed(scid) := true;
-            call handle_transport_error(f.err_code);
+```
+The code is the application's own [rfc9000:20.2], not one of QUIC's errors.
+```
             if ~_generating {
                 connection_closed := true;
             };

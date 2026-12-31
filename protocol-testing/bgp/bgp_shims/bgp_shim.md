@@ -31,7 +31,6 @@ include bgp_locale
 
 include bgp_type # should be change
 include bgp_application
-include bgp_community
 include bgp_header_message
 include bgp_keepalive_message
 include bgp_notification_message

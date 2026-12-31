@@ -2,25 +2,34 @@
 
 # =============================================================================
 # Pattern:     shim_tcp_template
-# Source:      BGP bgp_shim.ivy
+# Source:      BGP bgp_shim.ivy + bgp_locale.ivy
 # Description: TCP shim layer connecting the Ivy model to the network.
-#              Handles TCP-specific concerns: connection state tracking
-#              (isup/pend relations), connect/accept callbacks, stream-based
-#              receive, and serialization of outgoing messages via after
-#              monitors on event actions.
+#              Declares the TCP network instance, hosted by the symmetric
+#              entity's endpoint_id, and the raw-byte serializer pair it reads
+#              and writes streams with; tracks connection state per endpoint
+#              (isup/pend relations), implements the connect/accept callbacks
+#              and the stream receive, which hands received messages to the
+#              Ivy instance's behavior, and instantiates serdes for wire
+#              encoding/decoding. Outgoing messages are serialized and sent by
+#              an after monitor on the message event.
 #
 # Placeholders:
 #   {prot}           - protocol name, lowercase (e.g., "bgp", "smtp")
-#   {PROT}           - protocol name, UPPERCASE
-#   {id_type}        - endpoint identifier type (e.g., "bgp_id", "smtp_id")
+#   {role}           - role name, the symmetric entity's (e.g., "speaker", "peer")
+#   {id_type}        - protocol identifier type, in events (e.g., "bgp_id", "smtp_id")
 #   {variant_name}   - top-level message name (e.g., "header_message")
-#   {msg_type_enum}  - message type enum (e.g., "bgp_message_type")
-#   {messages_mod}   - messages module instance name (e.g., "bm")
+#
+# Author writes:
+#   {prot}_types        - the protocol's types
+#   {prot}_application  - the protocol's application layer
+#   stream_data         - the byte-stream type (a byte-stream utility)
 #
 # Cross-references:
-#   - Depends on: binary_ser_template.ivy + binary_deser_template.ivy
-#   - Depends on: variant_frame_template.ivy (message struct + dispatch)
-#   - Depends on: entity_symmetric_template.ivy (speaker behavior)
+#   - Depends on: binary_ser_template.ivy.template + binary_deser_template.ivy.template,
+#                 or json_ser_template.ivy.template + json_deser_template.ivy.template (serdes)
+#   - Depends on: variant_frame_template.ivy.template (the message serdes reads)
+#   - Depends on: entity_symmetric_template.ivy.template (endpoint_id, the role
+#                 parameters, both instances and their behavior)
 #   - Included by: test files
 #
 # Decision points:
@@ -31,15 +40,24 @@
 
 
 # --- Include dependencies ---
-include byte_stream
-include ip
+# Protocol types and definitions
+include {prot}_types
+include {prot}_application
 
-# TODO: include time module if needed
+# TODO: include time module if protocol has timestamps
 # include {prot}_time
 
-# Base serialization framework
+# Base networking and serialization framework
+include collections
+include network_implementation
 include deserializer
+include ip
 include serdes
+
+# The top-level message the variants pattern declares
+include {prot}_message
+# include {prot}_type_a
+# include {prot}_type_b
 
 # Protocol-specific serializers and deserializers
 # TODO: include one ser/deser pair per sub-message type
@@ -53,46 +71,116 @@ include {prot}_ser
 # Protocol protection/crypto layer (optional)
 # include {prot}_protection
 
-# Messages module instance for TCP stream framing
-instance {messages_mod} : {prot}_messages
 
-# Entity and behavior includes
-# include {prot}_speaker
-# include ivy_{prot}_speaker
-# include ivy_{prot}_speaker_behavior
+# --- Raw-byte network serializer pair ---
+# The network instance reads and writes each message byte by byte with this
+# pair; the protocol's message serdes reads the bytes afterwards.
+object {prot}_prot_ser = {}
 
-# Protocol types and message definitions
-include {prot}_type
-include {prot}_application
-# include {prot}_{variant_name}
-# include {prot}_type_a
-# include {prot}_type_b
+<<< member
+
+    class `{prot}_prot_ser`;
+
+>>>
+
+<<< impl
+
+    class `{prot}_prot_ser` : public ivy_binary_ser_128 {
+    public:
+
+        void open_list(int) {
+        }
+
+        virtual void  set(int128_t res) {
+            setn(res,1);
+        }
+    };
+
+>>>
+
+object {prot}_prot_deser = {}
+
+<<< member
+
+    class `{prot}_prot_deser`;
+
+>>>
+
+<<< impl
+
+    class `{prot}_prot_deser` : public ivy_binary_deser_128 {
+        int data_remaining;
+    public:
+        {prot}_prot_deser(const std::vector<char> &inp) : ivy_binary_deser_128(inp) {
+            data_remaining = inp.size();
+        }
+
+        void  get(int128_t &res) {
+            getn(res,1);
+        }
+
+        unsigned char peek(unsigned p) {
+            return more(p-pos+1) ? inp[p] : 0;
+        }
+
+        void open_list() {
+            return;
+        }
+
+        bool open_list_elem() {
+            bool res = data_remaining-- >= 0;
+            return res;
+        }
+        void close_list_elem() {
+        }
+    };
+
+>>>
+
+
+# --- Message array and network instance ---
+# A message is a byte stream; the network delivers an array of them. Its
+# hosts are the entity's two endpoints; every endpoint listens and connects on
+# {role}_port, and the tester's own address is ivy_{role}_addr.
+object {prot}m = {
+    instance idx : unbounded_sequence
+    instance arr : array(idx, stream_data)
+}
+
+instance net : network_implementation(endpoint_id, {prot}m.arr, {prot}_prot_ser, {prot}_prot_deser, {role}_port, ivy_{role}_addr)
+
+
+# --- Role instances ---
+# The entity file declares endpoint_id, the role parameters and both instances.
+include {prot}_endpoint
 
 
 # --- TCP connection state ---
-# Track which connections are established and which are pending.
-relation isup(A:ip.addr)
-function getsock(A:ip.addr) : net.socket
-relation pend(A:ip.addr)
+# Track which connections are established and which are pending, per endpoint.
+relation isup(E:endpoint_id)
+function getsock(E:endpoint_id) : net.socket
+relation pend(E:endpoint_id)
 
 
 # --- TCP connect callback ---
 # Called when an outgoing TCP connection is established.
-implement net.connected(src:{id_type}, s:net.socket) {
-    call show_connected(src, s);
-    # Mark the remote endpoint as connected
-    pend(endpoint_to_other_addr(src)) := false;
-    isup(endpoint_to_other_addr(src)) := true;
-    isup(endpoint_to_addr(src))       := true;
+implement net.connected(self:endpoint_id, s:net.socket) {
+    call show_connected(self, s);
+    # Mark both ends as connected; the peer is the entity's other endpoint
+    var other := endpoint_id.impl_{role} if self = endpoint_id.ivy_{role} else endpoint_id.ivy_{role};
+    pend(other) := false;
+    isup(other) := true;
+    isup(self) := true;
 }
 
-import action show_connected(src:{id_type}, s:net.socket)
+import action show_connected(self:endpoint_id, s:net.socket)
 
 
 # --- TCP accept callback ---
 # Called when an incoming TCP connection is accepted.
-implement net.accept(src:{id_type}, s:net.socket, other:{id_type}) {
+implement net.accept(self:endpoint_id, s:net.socket, other:endpoint_id) {
     call show_tcp_accepted;
+    getsock(other) := s;
 }
 
 import action show_tcp_accepted
@@ -100,31 +188,33 @@ import action show_tcp_accepted
 
 # --- TCP receive callback ---
 # Called when data arrives on a TCP connection.
-# Dispatches to the entity's behavior handler.
-implement net.recv(src:{id_type}, s:net.socket, pkts:{messages_mod}.arr) {
-    # TODO: dispatch to the correct entity instance
-    # call {prot}_ivy_instance.behavior(s, src, pkts);
+# Dispatches to the Ivy instance's behavior; the implementation under test
+# has no model-side behavior.
+implement net.recv_tcp(self:endpoint_id, s:net.socket, pkts:{prot}m.arr) {
+    if self = endpoint_id.ivy_{role} {
+        call {prot}_ivy_instance.behavior(s, {prot}_ivy_instance.{prot}id, pkts);
+    } else {
+        # Unknown endpoint -- error
+        call undefined_host_error(self, s);
+    }
 }
 
-import action undefined_host_error(host:endpoint_id, s:net.socket, src:{id_type})
-
-
-# --- State for tracking inter-event message construction ---
-function header_payload : stream_data
-function header_length  : stream_pos
-function header_type    : {msg_type_enum}
+# Error callback for unknown endpoints
+import action undefined_host_error(host:endpoint_id, s:net.socket)
 
 
 # --- After monitor: top-level message event ---
-# When Ivy generates (sends) a top-level message, serialize and transmit it.
+# When Ivy generates (sends) a top-level message, serialize it and send it on
+# the tester's connection to the implementation.
+# TODO: uncomment and adapt. A protocol whose top-level message carries
+# sub-messages keeps its own header state here, with one after monitor per
+# sub-message type (BGP: header_payload, header_length, header_type).
 # after {prot}_{variant_name}_event(src:{id_type}, dst:{id_type}, msg:{prot}_{variant_name}) {
 #     if _generating {
 #         var spkt := {prot}_message_serdes.to_bytes(msg);
-#         var pkts := {messages_mod}.arr.empty;
+#         var pkts := {prot}m.arr.empty;
 #         pkts := pkts.append(spkt);
-#         var ok := net.send(src, endpoint_to_socket(src), dst, pkts);
-#         header_payload := stream_data.empty;
-#         header_length  := 0;
+#         var ok := net.send_tcp(endpoint_id.ivy_{role}, getsock(endpoint_id.impl_{role}), endpoint_id.impl_{role}, pkts);
 #         call send_{prot}_{variant_name}(src, dst, msg);
 #     }
 # }
@@ -132,33 +222,8 @@ function header_type    : {msg_type_enum}
 # import action send_{prot}_{variant_name}(src:{id_type}, dst:{id_type}, msg:{prot}_{variant_name})
 
 
-# --- After monitor: sub-message type A ---
-# Serialize the sub-message payload for inclusion in the outer frame.
-# after {prot}_type_a_event(src:{id_type}, dst:{id_type}, msg:{prot}_type_a) {
-#     if _generating {
-#         var spkt := {prot}_type_a_serdes.to_bytes(msg);
-#         header_payload := spkt;
-#         call send_{prot}_type_a(src, dst, msg);
-#     }
-# }
-#
-# import action send_{prot}_type_a(src:{id_type}, dst:{id_type}, msg:{prot}_type_a)
-
-
-# --- After monitor: sub-message type B ---
-# after {prot}_type_b_event(src:{id_type}, dst:{id_type}, msg:{prot}_type_b) {
-#     if _generating {
-#         var spkt := {prot}_type_b_serdes.to_bytes(msg);
-#         header_payload := spkt;
-#         call send_{prot}_type_b(src, dst, msg);
-#     }
-# }
-#
-# import action send_{prot}_type_b(src:{id_type}, dst:{id_type}, msg:{prot}_type_b)
-
-
 # --- Serdes instances ---
 # One per message type. Parameters: (message_type, byte_stream, serializer, deserializer)
-# instance {prot}_message_serdes  : serdes({prot}_{variant_name}, stream_data, {prot}_ser, {prot}_deser)
+instance {prot}_message_serdes  : serdes({prot}_{variant_name}, stream_data, {prot}_ser, {prot}_deser)
 # instance {prot}_type_a_serdes   : serdes({prot}_type_a, stream_data, {prot}_ser_type_a, {prot}_deser_type_a)
 # instance {prot}_type_b_serdes   : serdes({prot}_type_b, stream_data, {prot}_ser_type_b, {prot}_deser_type_b)

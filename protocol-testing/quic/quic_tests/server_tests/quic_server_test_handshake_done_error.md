@@ -40,17 +40,18 @@ export frame.handshake_done.handle
 attribute frame.handshake_done.handle.weight = "5"
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes PROTOCOL_VIOLATION.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0xa) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_protocol_violation
     }
 }
 
@@ -96,7 +97,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_protocol_violation
+    require ~is_no_error;
 }
 ```

@@ -68,14 +68,12 @@ object quic_ser_retry = {}
             case quic_s_dcid:
             {
                 //std::cerr << "ser res dcid 1 " << res << "\n";
-                if((res != 0 && res != 1) || scid_h == 0)
-                    setn(scid_h,1);
-                else
-                    setn(8,1);
-                if((res != 0 && res != 1) || scid_h == 0)
-                    setn(res,scid_h); //scid_h
-                else
-                    setn(res,8);
+                // A Retry can answer a packet that the tester did not decrypt. Then
+                // no reader noted the client's identifier, and scid_h has its length:
+                // the shim took it from the bytes of that packet.
+                if (!quic_cid_lens.count(res) && !quic_long_cids.count(res))
+                    quic_note_cid_len(res,scid_h);
+                quic_write_dcid(*this,res,scid_h,true);
                 //std::cerr << "ser res dcid 2 " << res << "\n";
                 state = quic_s_scid;
             }
@@ -84,7 +82,7 @@ object quic_ser_retry = {}
             {
 		        //std::cerr << "ser res scid_h 1 " << res << "\n";
                 setn(8,1);
-                setn(res,8);
+                quic_write_own_cid(*this,res,8);
                 // if((res == 0 || res == 1) && scid_h != 0){
                 //      setn(8,1);
                 //      setn(res,8);

@@ -432,7 +432,7 @@ before quic_frame.max_data.handle(f:quic_frame.max_data,scid:cid,dcid:cid,e:quic
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
+#         require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 # TEMORARY: commented out until fixed

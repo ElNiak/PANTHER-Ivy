@@ -162,12 +162,16 @@ action handle_transport_error(ec:error_code) =
         is_no_error := false;
     } else if ec = 0xd {
         is_crypto_buffer_exceeded := true;
+        is_no_error := false;
     } else if ec = 0xe {
         is_key_update_error := true;
+        is_no_error := false;
     } else if ec = 0xf {
         is_aead_limit_reached := true;
+        is_no_error := false;
     } else if ec = 0x10 {
         is_no_viable_path := true;
+        is_no_error := false;
     } else if ec = 0x53F8 {
         is_version_negociation_error := true;
         is_no_error := false;
@@ -178,5 +182,38 @@ TODO check if tag = 0x1XX
         is_crypto_error := true;
         is_no_error := false;
     }
+}
+
+```
+The error that a test expects
+-----------------------------
+
+A test that provokes an error names it in one line, for example
+
+    after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x8) }
+
+The peer may then close the connection with that error, or with a general one: "In
+particular, an endpoint MAY use any applicable error code when it detects an error
+condition; a generic error code (such as PROTOCOL_VIOLATION or INTERNAL_ERROR) can
+always be used in place of specific error codes." [rfc9000:11] Such a close ends the
+test. A close with any other error fails, and a test that names no error accepts none.
+
+Only a QUIC-level close is asked about. The code of an application's close is the
+application's own [rfc9000:20.2], so it is never the expected error, even when the
+numbers are equal.
+
+```
+action error_fits(ec:error_code,expected:error_code) returns (ok:bool) = {
+    ok := ec = expected | ec = 0x1 | ec = 0xa
+}
+
+action expected_error(ec:error_code) returns (ok:bool) = {
+    ok := false
+}
+
+action end_test_at_expected_close = {
+    <<<
+    __ivy_request_end();
+    >>>
 }
 ```

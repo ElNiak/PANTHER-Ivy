@@ -116,14 +116,7 @@ object quic_ser_zerortt = {}
             case quic_s_dcid_z:
             {
                 //std::cerr << "ser res dcid 1 rtt \n";
-                if((res != 0 && res != 1) || scid_h == 0)
-                    setn(scid_h,1);
-                else
-                    setn(8,1);
-                if((res != 0 && res != 1) || scid_h == 0)
-                    setn(res,scid_h); //scid_h
-                else
-                    setn(res,8);
+                quic_write_dcid(*this,res,scid_h,true);
                 //std::cerr << "ser res dcid 2 " << res << "\n";
                 state = quic_s_scid_z;
             }
@@ -133,11 +126,12 @@ object quic_ser_zerortt = {}
 		        //std::cerr << "ser res scid_h 1 rtt"  << "\n";
                 if((res == 0 || res == 1) && scid_h != 0){
                     setn(8,1);
-                    setn(res,8);
+                    quic_write_own_cid(*this,res,8);
                 } else {
-                	setn(dcid_h,1);
-			        setn(res,dcid_h);
-	            }
+                    int len = quic_cid_len(res,dcid_h);
+                    setn(len,1);
+                    quic_write_own_cid(*this,res,len);
+                }
 		        //std::cerr << "ser res scid_h 1 " << res << "\n";
                 payload_length_pos_z = this->res.size();
                 setn(0,2);  // will fill in correct value later
@@ -181,16 +175,7 @@ object quic_ser_zerortt = {}
             case quic_s_dcid:
             {
                 //std::cerr << "ser res dcid 1 "  << "\n";
-                if (long_format) {
-                    if((res != 0 && res != 1) || scid_h == 0)
-                        setn(scid_h,1);
-                    else
-                        setn(8,1);
-                }
-                if((res != 0 && res != 1) || scid_h == 0)
-                    setn(res,scid_h); //scid_h
-                else
-                    setn(res,8);
+                quic_write_dcid(*this,res,scid_h,long_format);
                 //std::cerr << "ser res dcid 2 " << res << "\n";
                 state = quic_s_scid;
             }
@@ -201,11 +186,12 @@ object quic_ser_zerortt = {}
                 if (long_format) {
                     if((res == 0 || res == 1) && scid_h != 0){
                         setn(8,1);
-                        setn(res,8);
+                        quic_write_own_cid(*this,res,8);
                     } else {
-                    	setn(dcid_h,1);
-		    	        setn(res,dcid_h);
-		            }
+                        int len = quic_cid_len(res,dcid_h);
+                        setn(len,1);
+                        quic_write_own_cid(*this,res,len);
+                    }
                 }
 		        //std::cerr << "ser res scid_h 1 " << res << "\n";
                 state = quic_s_retry_token_length;
@@ -453,7 +439,7 @@ object quic_ser_zerortt = {}
             break;
             case quic_new_connection_id_scid:
             {
-                setn(res,scil);
+                quic_write_own_cid(*this,res,scil);
                 state = quic_new_connection_id_token;
             }
             break;

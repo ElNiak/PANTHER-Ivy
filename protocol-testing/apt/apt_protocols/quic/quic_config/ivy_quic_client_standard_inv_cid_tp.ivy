@@ -1,5 +1,11 @@
 #lang ivy1.7
 
+# "An endpoint MUST treat the following as a connection error of type
+# TRANSPORT_PARAMETER_ERROR or PROTOCOL_VIOLATION: ... a mismatch between values received
+# from a peer in these transport parameters and the value sent in the corresponding
+# Destination or Source Connection ID fields of Initial packets." [rfc9000:7.3] The next
+# number is never the same bytes, whatever the length of the identifier.
+
 action make_transport_parameters returns (tp:quic_transport_parameters) = {
     var imsdbl : initial_max_stream_data_bidi_local;
     imsdbl.stream_pos_32 := max_stream_data;
@@ -18,7 +24,7 @@ action make_transport_parameters returns (tp:quic_transport_parameters) = {
     tp.transport_parameters := tp.transport_parameters.append(imsdu);
 
     var icid : initial_source_connection_id; #TODO update v29
-    icid.scid := the_cid + 1; # not match
+    icid.scid := inc_cid(the_cid,1); # not match
     tp.transport_parameters := tp.transport_parameters.append(icid);
 
     var no_migration : disable_active_migration; #TODO update v29

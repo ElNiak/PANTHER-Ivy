@@ -1,5 +1,8 @@
 #lang ivy1.7
 
+# NOT USABLE YET: what the tester sends is no error, so no peer has to close for it.
+# Its packets carry no token at all, as those of an ordinary test.
+
 include order
 include quic_infer
 include file
@@ -57,16 +60,15 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
 }
 
 
+# This test provokes INVALID_TOKEN.
+
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0xb) }
+
 # Generate connection_close frames only for the environment process(es).
-#
-# Note: requiring the `err_code` is zero on non-generated frames means that
-# we stop the test if the peer reports a protocol error.
 
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_invalid_token
     }
 }
 
@@ -107,5 +109,6 @@ export tls_recv_event
 
 export action _finalize = {
     # chris TODO
-    require is_invalid_token  |  ~handshake_done_send;
+    # Only the expected close leaves an error behind: any other one has failed.
+    require ~is_no_error | ~handshake_done_send;
 }

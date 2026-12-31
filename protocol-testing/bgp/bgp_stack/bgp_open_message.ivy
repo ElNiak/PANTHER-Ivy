@@ -94,6 +94,34 @@ function queued_opt_param_len : stream_pos
 
 relation open_message_recv(I:bgp_id)
 
+# Per-connection OPEN receipt [rfc4271:4.2]. `open_message_recv(I)` above stays a
+# per-SPEAKER summary and is deliberately NOT re-keyed: 28 of its 32 code sites,
+# across 18 files, ask only "has this speaker opened" (16 `require
+# open_message_recv(src) & open_message_recv(dst)`, 10 one-per-speaker-test, 2
+# show_connected_open). Re-keying would turn every one of them into an arity
+# error while changing what those guards mean. Only the four sites in THIS file
+# need per-connection precision, because a collision is two parallel connections
+# between the same pair [rfc4271:6.8].
+relation open_conn_recv(S:bgp_id, D:bgp_id, I:conn_inst)
+
+# [rfc4271:6.8] The connection instance an arriving OPEN belongs to.
+# Derived from open_conn_recv, NOT from conn_state: bgp_fsm.ivy's `after
+# bgp_open_message_event` mixin promotes conn_state between the guard below and
+# the setter after the `...`, so a conn_state-based derivation would disagree
+# with itself across the two read points. Held in a state variable, written in
+# the before-phase, because the guard and bgp_fsm's after-handler live in
+# different files and different mixin phases, so a local `var` would be neither
+# in scope nor yet evaluated at the other end.
+individual arriving_inst : conn_inst
+
+after init {
+    queued_opt_param := optional_parameter.arr.empty;
+    queued_opt_param_len := 0;
+    open_message_recv(I) := false;
+    open_conn_recv(S, D, I) := false;
+    arriving_inst := conn_inst.existing;
+}
+
 
 object bgp_open_message = {
     type this = struct {
@@ -112,9 +140,60 @@ action bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message
 
 around bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message) {
     require isup(bgpid_to_endpoint(src));
-    require ~open_message_recv(src); # [rfc4271:4.2]
+    # [rfc4271:6.8] Derive the arriving instance BEFORE the guard below reads it:
+    # an OPEN is on the `incoming` instance exactly when this connection has
+    # already received one. Inline conditional, NOT an action call -- an action
+    # call in a generator precondition compiles to `___ivy_choose` and is checked
+    # only at runtime (ivy_bgp_speaker_behavior.ivy:15-22, where it aborted ~1 run
+    # in 3). The `e if c else e2` form follows bgp_fsm.ivy's own precedent.
+    arriving_inst := conn_inst.incoming if open_conn_recv(src, dst, conn_inst.existing)
+                     else conn_inst.existing;
+    # One OPEN per CONNECTION rather than per speaker.
+    #
+    # Stated over the two cells DIRECTLY rather than over `arriving_inst`, on
+    # measured evidence from the generated C++: a require that reads a relation
+    # keyed to the formals survives into the Z3 constraint set intact
+    # -- `(not (open_message_recv |__fml:src|))` -- while the action call at :142
+    # degrades to a FRESH existential, `(isup |__new_fml:pid|)`, not tied to src
+    # at all. So an action call in a generator precondition is not merely
+    # "tolerated in-tree": it silently leaves the constraint set, and compiles
+    # clean while doing so. See the unowned finding on :142.
+    #
+    # This form is logically equivalent to `~open_conn_recv(src, dst,
+    # arriving_inst)` under the derivation above: when `existing` is false the
+    # derivation picks `existing` and both reduce to true; when `existing` is
+    # true it picks `incoming` and both reduce to `~incoming`. No specification
+    # changes -- only solver reachability.
+    #
+    # What this guard admits -- weaker than it looks. It refuses an OPEN only
+    # while BOTH cells of the orientation are set. bgp_fsm.ivy's
+    # collision_resolved clears the `incoming` cell (`open_conn_recv(b, a,
+    # conn_inst.incoming) := false`) on every collision it resolves, and whether
+    # that reset survives depends on the mixin order between the setter after
+    # the `...` below and bgp_fsm.ivy's `after bgp_open_message_event` -- which
+    # is undecided from source (the note on `arriving_inst` above versus the
+    # include order at bgp_shims/bgp_shim.ivy:38,41; research ticket
+    # t-9d7bb9e179b2):
+    #   - if the reset sticks, NO count bound holds: each further OPEN in one
+    #     orientation derives `incoming` again, passes this guard, and resolves
+    #     another collision. Run outputs/ivy-iut-e647e1d6/2026-10-21_13-01-28
+    #     (stdout.log:9-24, four tester OPENs) is consistent with this case.
+    #   - if the setter overwrites it, the bound is two OPENs per direction per
+    #     live pair -- `existing` then `incoming`, the collision case
+    #     [rfc4271:6.8] -- and a third in one orientation aborts.
+    # So this line does NOT enforce one OPEN per connection. On the send side
+    # each speaker test except bgp_speaker_test_collision.ivy enforces it with
+    # `require ~open_conn_recv(src, dst, conn_inst.existing)` in its own OPEN
+    # generate guard. The tag claims only the weak bound stated here.
+    require ~(open_conn_recv(src, dst, conn_inst.existing)
+            & open_conn_recv(src, dst, conn_inst.incoming)); # [rfc4271:4.2]
     require bgp_message.hold_time = 0 | bgp_message.hold_time >= 3; # [rfc4271:4.2.2]
+    require bgp_message.pversion = 4; # [rfc4271:4.2:version]
     ...
     require isup(bgpid_to_endpoint(src));
     open_message_recv(src) := true;
+    # [rfc4271:6.8] Record the receipt against the CONNECTION as well. Both are
+    # set: open_message_recv keeps the per-speaker summary the other 28 sites
+    # read, so shapes A/B/C behave exactly as before this change.
+    open_conn_recv(src, dst, arriving_inst) := true;
 }

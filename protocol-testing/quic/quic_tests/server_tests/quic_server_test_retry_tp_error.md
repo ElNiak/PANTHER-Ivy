@@ -63,17 +63,23 @@ after init {
 
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes TRANSPORT_PARAMETER_ERROR: the tester, a client, sends
+retry_source_connection_id. "A client MUST NOT include any server-only transport
+parameter: original_destination_connection_id, preferred_address,
+retry_source_connection_id, or stateless_reset_token. A server MUST treat receipt of
+any of these transport parameters as a connection error of type
+TRANSPORT_PARAMETER_ERROR." [rfc9000:18.2]
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x8) }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_no_error
     }
 }
 
@@ -123,6 +129,9 @@ action with additional checks.
 
 ```
 export action _finalize = {
-    require is_transport_parameter_error;
+```
+Only the expected close leaves an error behind: any other one has failed.
+```
+    require ~is_no_error;
 }
 ```

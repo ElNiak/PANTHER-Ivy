@@ -127,7 +127,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 std::cerr << "dstID size " << cil << "\n";
                 dcil = cil;
                 dcid_h = cil;
-		        getn(res,(dcil));
+		        quic_read_cid(*this,res,dcil);
                 std::cerr << "dstID res " << res << "\n";
                 state = quic_s_scid;
             }
@@ -141,7 +141,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
                 else have_scid = false;
                 scil = cil;
                 scid_h = cil;
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 std::cerr << "sourceID res " << res << "\n";
                 state = quic_s_pkt_num; //quic_s_payload_length;//
             }
@@ -219,6 +219,10 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
             break;
             case quic_path_challenge_data:
             case quic_connection_close_reason:
+            {
+                getn(res,1);
+            }
+            break;
             case quic_padding:
             case quic_ping:
             case quic_unknow:
@@ -282,6 +286,8 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
             case quic_reset_stream_id:
             {
                 get_var_int(res);
+                if (frame_type == 0x12 || frame_type == 0x13) // max_streams
+                    res = quic_stream_limit(res);
                 state = quic_reset_err_code;
             }
             break;
@@ -359,7 +365,7 @@ include QUOTEME(QUIC_SER_DESER_HEADER_PATH)
             break;
             case quic_new_connection_id_scid:
             {
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 state = quic_new_connection_id_token;
             }
             break;

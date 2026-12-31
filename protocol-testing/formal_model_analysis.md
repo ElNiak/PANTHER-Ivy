@@ -6,12 +6,13 @@
 
 | Protocol | Status | Transport | Directory Structure |
 |----------|--------|-----------|-------------------|
-| **QUIC** | Complete | UDP + TLS 1.3 | 12 subdirectories, 202+ files, ~73MB |
+| **QUIC** | Complete | UDP + TLS 1.3 | 13 subdirectories, about 200 `.ivy` files |
 | **BGP** | Partial | TCP | 5 subdirectories, populated stack/utils/entities |
-| **CoAP** | Partial | UDP + DTLS | 9 subdirectories, ser/deser empty |
-| **MiniP** | Partial | UDP | Flat structure, 1 main directory |
+| **CoAP** | Partial | UDP + DTLS | Populated stack/entities/shims, ser/deser empty, no test |
+| **MiniP** | Partial | UDP | Flat structure: `minip_stack/` holds the model, `minip_tests/` two tests |
+| **MQTT** | Requirements only | TCP | A requirement list and the standard's text, no `.ivy` file |
 | **System** | Empty | — | 7 subdirectories, all `.gitkeep` |
-| **new_prot** | Template | — | 4 subdirectories, all empty files |
+| **new_prot** | Template | — | 4 subdirectories, files with only the `#lang` line |
 | **HTTP** | Placeholder | — | Only `.gitkeep` |
 
 ### APT Model (Cross-Cutting)
@@ -62,18 +63,18 @@ The analysis reveals **14 structural layers** organized into 4 groups. The diagr
 
 Every layer marked orange in the diagram contains protocol-specific requirements. The key insight is that **almost nothing in the core protocol stack is truly generic** — the template provides a structural pattern, but the content of each layer is entirely protocol-dependent. The only genuinely reusable components are:
 
-- `byte_stream.ivy` — identical across protocols
-- `file.ivy` — identical across protocols
-- `random_value.ivy` — identical across protocols
+- `byte_stream.ivy` — the same or nearly the same file in each protocol
+- `file.ivy` — the same or nearly the same file in each protocol
+- `random_value.ivy` — the same purpose, but QUIC, BGP and CoAP each have their own version; MiniP has none
 - The shim *pattern* (not implementation) — same bridge architecture
 
 **Where protocol-specific requirements concentrate most heavily:**
 
 1. **Frame/Message Layer** — This is where the protocol's semantics live. QUIC defines 20+ frame types with complex interactions; BGP has 4 message types with path attribute rules; CoAP has methods + 15 option types.
 
-2. **Entity Behavior** — The behavioral constraints (before/after monitors) encode the RFC requirements. This is the largest and most complex protocol-specific code. QUIC's behavior files are ~15k lines each.
+2. **Entity Behavior** — The behavioral constraints (before/after monitors) encode the RFC requirements. This is the largest and most complex protocol-specific code. QUIC's behavior files for the client and the server have about 500 lines each, and `quic_endpoint.ivy`, which they share, more than 1,100.
 
-3. **Serialization/Deserialization** — Wire format encoding is entirely protocol-specific. QUIC has ~47k lines across 12+ file pairs; BGP splits by message type.
+3. **Serialization/Deserialization** — Wire format encoding is entirely protocol-specific. QUIC has about 4,200 lines in ten files; BGP splits by message type.
 
 4. **Connection/State Management** — State machines differ fundamentally: QUIC uses CID-based connection tracking with migration; BGP uses a 6-state FSM (Idle→Established); CoAP uses a token-based request/response matching with observe states.
 

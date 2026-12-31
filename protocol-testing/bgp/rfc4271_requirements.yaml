@@ -1,16 +1,94 @@
 rfc: RFC4271
 title: 'A Border Gateway Protocol 4 (BGP-4)'
+metadata:
+  source: https://www.rfc-editor.org/rfc/rfc4271.txt
+  content_hash: 98b851146abcd56ecbb398dd1a818bcde2dcac6fde3d901c423d988f86eaab76
 requirements:
   'rfc4271:4.2':
     text: >-
-      The first message sent by each side is an OPEN message.
+      After a TCP connection is established, the first message sent by each side
+      is an OPEN message.
     section: '4.2'
     level: MUST
     layer: handshake
     testable: true
+    note: >-
+      Author's wording: The first message sent by each side is an OPEN message.
   'rfc4271:4.2.2':
     text: >-
       The Hold Time MUST be either zero or at least three seconds.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:hold_timer_calc':
+    text: >-
+      Upon receipt of an OPEN message, a BGP speaker MUST calculate the value
+      of the Hold Timer by using the smaller of its configured Hold Time and
+      the Hold Time received in the OPEN message.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2.3':
+    text: >-
+      An implementation MAY reject connections on the basis of the Hold Time.
+    section: '4.2'
+    level: MAY
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:version':
+    text: >-
+      This 1-octet unsigned integer indicates the protocol version number of
+      the message. The current BGP version number is 4.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:my_as':
+    text: >-
+      This 2-octet unsigned integer indicates the Autonomous System number of
+      the sender.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:bgp_id':
+    text: >-
+      This 4-octet unsigned integer indicates the BGP Identifier of the
+      sender. A given BGP speaker sets the value of its BGP Identifier to an
+      IP address that is assigned to that BGP speaker. The value of the BGP
+      Identifier is determined upon startup and is the same for every local
+      interface and BGP peer.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_len':
+    text: >-
+      This 1-octet unsigned integer indicates the total length of the Optional
+      Parameters field in octets. If the value of this field is zero, no
+      Optional Parameters are present.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_tlv':
+    text: >-
+      This field contains a list of optional parameters, in which each
+      parameter is encoded as a <Parameter Type, Parameter Length, Parameter
+      Value> triplet.
+    section: '4.2'
+    level: MUST
+    layer: handshake
+    testable: true
+  'rfc4271:4.2:optparm_tlv_widths':
+    text: >-
+      Parameter Type is a one octet field that unambiguously identifies
+      individual parameters. Parameter Length is a one octet field that
+      contains the length of the Parameter Value field in octets. Parameter
+      Value is a variable length field that is interpreted according to the
+      value of the Parameter Type field.
     section: '4.2'
     level: MUST
     layer: handshake
@@ -49,28 +127,46 @@ requirements:
     testable: true
   'rfc4271:8.2.2:opensent':
     text: >-
-      When a valid OPEN message is received in OpenSent, the local system
-      sends a KEEPALIVE, starts timers, and transitions to OpenConfirm.
+      If there are no errors in the OPEN message (Event 19), the local system: -
+      resets the DelayOpenTimer to zero, - sets the BGP ConnectRetryTimer to
+      zero, - sends a KEEPALIVE message, and - sets a KeepaliveTimer (via the
+      text below) - sets the HoldTimer according to the negotiated value (see
+      Section 4.2), - changes its state to OpenConfirm.
     section: '8.2.2'
     level: MUST
     layer: fsm
     testable: true
+    note: >-
+      Author's wording: When a valid OPEN message is received in OpenSent, the
+      local system sends a KEEPALIVE, starts timers, and transitions to
+      OpenConfirm.
   'rfc4271:8.2.2:openconfirm':
     text: >-
-      If a KEEPALIVE is received in OpenConfirm, the local system
-      transitions to Established.
+      If the local system receives a KEEPALIVE message (KeepAliveMsg (Event
+      26)), the local system: - restarts the HoldTimer and - changes its state
+      to Established.
     section: '8.2.2'
     level: MUST
     layer: fsm
     testable: true
+    note: >-
+      Author's wording: If a KEEPALIVE is received in OpenConfirm, the local
+      system transitions to Established.
   'rfc4271:8.2.2:holdtimer':
     text: >-
-      If the HoldTimer expires, the local system sends NOTIFICATION
-      with Hold Timer Expired and transitions to Idle.
+      If the HoldTimer_Expires (Event 10), the local system: - sends a
+      NOTIFICATION message with the error code Hold Timer Expired, - sets the
+      ConnectRetryTimer to zero, - releases all BGP resources, - drops the TCP
+      connection, - increments the ConnectRetryCounter, - (optionally) performs
+      peer oscillation damping if the DampPeerOscillations attribute is set to
+      TRUE, and - changes its state to Idle.
     section: '8.2.2'
     level: MUST
     layer: fsm
     testable: true
+    note: >-
+      Author's wording: If the HoldTimer expires, the local system sends
+      NOTIFICATION with Hold Timer Expired and transitions to Idle.
   'rfc4271:9':
     text: >-
       An UPDATE message may be received only in the Established state.
@@ -79,67 +175,172 @@ requirements:
     level: MUST
     layer: update
     testable: true
+  'rfc4271:9:implicit_withdraw':
+    text: >-
+      If the UPDATE message contains a feasible route, the Adj-RIB-In will be
+      updated with this route as follows: if the NLRI of the new route is
+      identical to the one the route currently has stored in the Adj-RIB-In,
+      then the new route SHALL replace the older route in the Adj-RIB-In, thus
+      implicitly withdrawing the older route from service.
+    section: '9'
+    level: MUST
+    layer: update
+    testable: true
+    note: >-
+      The replace-route scenario builder and the update-replace test cite this
+      rule. No check reads the IUT's Adj-RIB-In, so no site verifies it.
   'rfc4271:10':
     text: >-
-      If the negotiated Hold Time value is non-zero, the Keepalive Time
-      is set to one-third of the Hold Time.
+      The KeepaliveTime is a mandatory FSM attribute that stores the initial
+      value for the KeepaliveTimer. The suggested default value for the
+      KeepaliveTime is 1/3 of the HoldTime.
     section: '10'
     level: MUST
     layer: timer
     testable: true
+    note: >-
+      Author's wording: If the negotiated Hold Time value is non-zero, the
+      Keepalive Time is set to one-third of the Hold Time.
   'rfc4271:3.2':
     text: >-
-      The Routing Information Base contains Adj-RIBs-In, Loc-RIB, and
-      Adj-RIBs-Out for each peer.
+      The Routing Information Base (RIB) within a BGP speaker consists of three
+      distinct parts: a) Adj-RIBs-In: The Adj-RIBs-In stores routing information
+      learned from inbound UPDATE messages that were received from other BGP
+      speakers. Their contents represent routes that are available as input to
+      the Decision Process. b) Loc-RIB: The Loc-RIB contains the local routing
+      information the BGP speaker selected by applying its local policies to the
+      routing information contained in its Adj-RIBs-In. These are the routes
+      that will be used by the local BGP speaker. The next hop for each of these
+      routes MUST be resolvable via the local BGP speaker's Routing Table. c)
+      Adj-RIBs-Out: The Adj-RIBs-Out stores information the local BGP speaker
+      selected for advertisement to its peers. The routing information stored in
+      the Adj-RIBs-Out will be carried in the local BGP speaker's UPDATE
+      messages and advertised to its peers.
     section: '3.2'
     level: MUST
     layer: update
     testable: true
+    note: >-
+      Author's wording: The Routing Information Base contains Adj-RIBs-In,
+      Loc-RIB, and Adj-RIBs-Out for each peer.
   'rfc4271:6.1':
     text: >-
-      If the Length field of the message header is less than 19 or
-      greater than 4096, or not correct for the type, send NOTIFICATION
-      with Message Header Error and Bad Message Length subcode.
+      If at least one of the following is true: - if the Length field of the
+      message header is less than 19 or greater than 4096, or - if the Length
+      field of an OPEN message is less than the minimum length of the OPEN
+      message, or - if the Length field of an UPDATE message is less than the
+      minimum length of the UPDATE message, or - if the Length field of a
+      KEEPALIVE message is not equal to 19, or - if the Length field of a
+      NOTIFICATION message is less than the minimum length of the NOTIFICATION
+      message, then the Error Subcode MUST be set to Bad Message Length.
     section: '6.1'
     level: MUST
     layer: error
     testable: true
+    note: >-
+      Author's wording: If the Length field of the message header is less than
+      19 or greater than 4096, or not correct for the type, send NOTIFICATION
+      with Message Header Error and Bad Message Length subcode.
   'rfc4271:6.2':
     text: >-
-      If the Hold Time field is unacceptable (non-zero and less than
-      three seconds), send NOTIFICATION with OPEN Message Error and
-      Unacceptable Hold Time subcode.
+      If the Hold Time field of the OPEN message is unacceptable, then the Error
+      Subcode MUST be set to Unacceptable Hold Time. An implementation MUST
+      reject Hold Time values of one or two seconds.
     section: '6.2'
     level: MUST
     layer: error
     testable: true
+    note: >-
+      Author's wording: If the Hold Time field is unacceptable (non-zero and
+      less than three seconds), send NOTIFICATION with OPEN Message Error and
+      Unacceptable Hold Time subcode.
   'rfc4271:6.2:version':
     text: >-
-      If the version number in the OPEN message is not supported, send
-      NOTIFICATION with OPEN Message Error and Unsupported Version
-      Number subcode.
+      If the version number in the Version field of the received OPEN message is
+      not supported, then the Error Subcode MUST be set to Unsupported Version
+      Number.
     section: '6.2'
     level: MUST
     layer: handshake
     testable: true
+    note: >-
+      Author's wording: If the version number in the OPEN message is not
+      supported, send NOTIFICATION with OPEN Message Error and Unsupported
+      Version Number subcode.
   'rfc4271:6.3':
     text: >-
-      If any well-known mandatory attribute is not recognized or not
-      present in an UPDATE, send NOTIFICATION with UPDATE Message Error
-      and Missing Well-known Attribute subcode.
+      If any of the well-known mandatory attributes are not present, then the
+      Error Subcode MUST be set to Missing Well-known Attribute.
     section: '6.3'
     level: MUST
     layer: error
     testable: true
+    note: >-
+      Author's wording: If any well-known mandatory attribute is not recognized
+      or not present in an UPDATE, send NOTIFICATION with UPDATE Message Error
+      and Missing Well-known Attribute subcode.
   'rfc4271:6.5':
     text: >-
-      If a system does not receive successive KEEPALIVE, UPDATE, or
-      NOTIFICATION messages within the negotiated Hold Time, it sends
-      NOTIFICATION with Hold Timer Expired Error Code.
+      If a system does not receive successive KEEPALIVE, UPDATE, and/or
+      NOTIFICATION messages within the period specified in the Hold Time field
+      of the OPEN message, then the NOTIFICATION message with the Hold Timer
+      Expired Error Code is sent and the BGP connection is closed.
     section: '6.5'
     level: MUST
     layer: error
     testable: true
+    note: >-
+      Two obligations. CLOSE half: bgp_stack/bgp_fsm.ivy `after
+      hold_timer_expired` drives conn_state(src, D) to idle for every one of
+      src's sessions, and bgp_utils/bgp_time.ivy stops the hold and keepalive
+      timers and increments the ConnectRetryCounter. This half was already
+      enforced. NOTIFY half: bgp_utils/bgp_time.ivy `after hold_timer_expired`
+      now sets queued_error(src) := hold_timer_expire, which is what makes the
+      generate guard `error_code = queued_error(src)` in
+      bgp_stack/bgp_notification_message.ivy select error code 4. Before that
+      assignment queued_error kept its not_a_mess init sentinel, which the
+      unconditional six-code require in the same block forbids -- an
+      unsatisfiable pair, so the §6.5 NOTIFICATION was UNREACHABLE and the
+      exported event was silently never chosen. The regression dates to
+      d7061446, which added the queued_error coupling without updating the
+      hold-timer path. Backed by a checkable predicate, not a structural
+      witness: `invariant is_errored(C) -> queued_error(C) ~= not_a_mess` in
+      bgp_notification_message.ivy fails inductively on any error path that
+      arms NOTIFICATION without queueing a code. DISCHARGED by ivy_verify on
+      2026-09-23 through a verification-only harness,
+      bgp_tests/verification/bgp_verify_error_queue.ivy (isolate `this` on the
+      speaker tests never finishes at 600 or 900 s, so the harness exports
+      only the four writers of is_errored -- hold_timer_expired and the three
+      bgp_error_subcode.type_*.handle actions -- and includes the stack files
+      directly, without bgp_shim, whose implemented net.recv_tcp would add an
+      entry point). Result: PASS, 10 of 10 checks evaluated and discharged
+      (invariant_init 2, invariant_preservation 8), 2.05 s. The
+      per-check lines were truncated from the tool output, so this invariant's
+      checks are placed by elimination: the BGP tree declares exactly two
+      invariants (this one and bgp_utils/bgp_time.ivy:16), the harness exports
+      exactly four actions, and 2 x (1 init + 4 preservation) = 10. Frame
+      check: is_errored and queued_error are written only by init and those
+      four actions anywhere in the model, so preservation over them carries
+      to the full model. Harness assumptions: five stubs standing in for
+      declarations in excluded files (isup, show_connected_open,
+      bgpid_to_endpoint, speaker_b_as, speaker_impl_as), none on the path of
+      the four exported actions; bgp_time.ivy:16 was checked only over the
+      same four actions, not over the full model. The count needed the
+      ivy-lsp parse_check_results fix that counts invariant sections; before
+      it the same run reported VACUOUS. Earlier compile-tier evidence
+      (2026-09-09, local ivyc gate on bgp_speaker_test_error, the only test that
+      exports hold_timer_expired): the Ivy frontend is clean and codegen
+      completes, emitting `queued_error[src] = bgp_error_code__hold_timer_expire`
+      and the `bgp_message.error_code == queued_error(src)` coupling (line 136
+      compiles to BOTH an ivy_assert and an ivy_assume; the assume is the
+      generate-side form that constrains what the tester emits, the assert is the
+      environment-side check). This also clears the queued_suberror upcast, most
+      likely to trip the backend's hash_thunk conversion. That compile tier says
+      the predicate is well-sorted and reachable in codegen; inductiveness rests
+      on the harness run above. NO IUT-side test
+      provokes hold-timer expiry: every acceptable_error(hold_timer_expire) site
+      is noise tolerance, not an assertion, so wire-level §6.5 conformance
+      remains unmeasured.
   'rfc4271:6.8.1':
     text: >-
       In the event of connection collision, one of the connections MUST be
@@ -150,22 +351,44 @@ requirements:
     testable: true
   'rfc4271:6.8.2':
     text: >-
-      The convention is to compare the BGP Identifiers of the peers
-      involved in the collision and to retain only the connection
-      initiated by the BGP speaker with the higher-valued BGP Identifier.
-      Comparing BGP Identifiers is done by converting them to host byte
-      order and treating them as 4-octet unsigned integers. If the value
-      of the local BGP Identifier is less than the remote one, the local
-      system closes the BGP connection that already exists (the one that
-      is already in the OpenConfirm state), and accepts the BGP connection
-      initiated by the remote system. Otherwise, the local system closes
-      the newly created BGP connection (the one associated with the newly
-      received OPEN message), and continues to use the existing one (the
-      one that is already in the OpenConfirm state).
+      The convention is to compare the BGP Identifiers of the peers involved in
+      the collision and to retain only the connection initiated by the BGP
+      speaker with the higher-valued BGP Identifier. Upon receipt of an OPEN
+      message, the local system MUST examine all of its connections that are in
+      the OpenConfirm state. A BGP speaker MAY also examine connections in an
+      OpenSent state if it knows the BGP Identifier of the peer by means outside
+      of the protocol. If, among these connections, there is a connection to a
+      remote BGP speaker whose BGP Identifier equals the one in the OPEN
+      message, and this connection collides with the connection over which the
+      OPEN message is received, then the local system performs the following
+      collision resolution procedure: 1) The BGP Identifier of the local system
+      is compared to the BGP Identifier of the remote system (as specified in
+      the OPEN message). Comparing BGP Identifiers is done by converting them to
+      host byte order and treating them as 4-octet unsigned integers. 2) If the
+      value of the local BGP Identifier is less than the remote one, the local
+      system closes the BGP connection that already exists (the one that is
+      already in the OpenConfirm state), and accepts the BGP connection
+      initiated by the remote system. 3) Otherwise, the local system closes the
+      newly created BGP connection (the one associated with the newly received
+      OPEN message), and continues to use the existing one (the one that is
+      already in the OpenConfirm state).
     section: '6.8'
     level: MUST
     layer: fsm
     testable: true
+    note: >-
+      Author's wording: The convention is to compare the BGP Identifiers of the
+      peers involved in the collision and to retain only the connection
+      initiated by the BGP speaker with the higher-valued BGP Identifier.
+      Comparing BGP Identifiers is done by converting them to host byte order
+      and treating them as 4-octet unsigned integers. If the value of the local
+      BGP Identifier is less than the remote one, the local system closes the
+      BGP connection that already exists (the one that is already in the
+      OpenConfirm state), and accepts the BGP connection initiated by the remote
+      system. Otherwise, the local system closes the newly created BGP
+      connection (the one associated with the newly received OPEN message), and
+      continues to use the existing one (the one that is already in the
+      OpenConfirm state).
   'rfc4271:6.8.3':
     text: >-
       Upon receipt of an OPEN message, the local system MUST examine all
@@ -194,80 +417,112 @@ requirements:
     testable: true
   'rfc4271:8.1':
     text: >-
-      BGP uses TCP as its transport protocol, on port 179, for
-      establishing peer-to-peer sessions.
-    section: '8.1'
+      A BGP implementation MUST connect to and listen on TCP port 179 for
+      incoming connections in addition to trying to connect to peers.
+    section: '8.2.1'
     level: MUST
     layer: transport
     testable: true
+    note: >-
+      Author's wording: BGP uses TCP as its transport protocol, on port 179, for
+      establishing peer-to-peer sessions.
   'rfc4271:9.1':
     text: >-
-      An UPDATE message may advertise a single route to a peer by
-      including the route's destination, path attributes, and NLRI.
-      The decision process selects routes for advertisement by applying
-      policies to routes in the Loc-RIB.
-    section: '9.1'
+      An UPDATE message can advertise, at most, one set of path attributes, but
+      multiple destinations, provided that the destinations share these
+      attributes. All path attributes contained in a given UPDATE message apply
+      to all destinations carried in the NLRI field of the UPDATE message.
+    section: '4.3'
     level: MUST
     layer: update
     testable: true
+    note: >-
+      Author's wording: An UPDATE message may advertise a single route to a peer
+      by including the route's destination, path attributes, and NLRI. The
+      decision process selects routes for advertisement by applying policies to
+      routes in the Loc-RIB.
   'rfc4271:9.1.2':
     text: >-
-      A BGP speaker MUST NOT advertise a route from the Adj-RIBs-In
-      of a peer to that same peer (no hairpin).  All feasible routes
-      in the Adj-RIBs-In are candidates for the Decision Process.
+      The Phase 2 process considers all routes that are eligible in the
+      Adj-RIBs-In.
     section: '9.1.2'
-    level: MUST NOT
+    level: MUST
     layer: update
     testable: true
+    note: >-
+      Author's wording: A BGP speaker MUST NOT advertise a route from the
+      Adj-RIBs-In of a peer to that same peer (no hairpin). All feasible routes
+      in the Adj-RIBs-In are candidates for the Decision Process. RFC 4271
+      states no rule against advertising a route back to the peer it was learned
+      from.
 
   # --- Section 4.1: Message Header Format ---
   'rfc4271:4.1:marker':
     text: >-
-      The 16-octet Marker field MUST be set to all ones.
+      Marker: This 16-octet field is included for compatibility; it MUST be set
+      to all ones.
     section: '4.1'
     level: MUST
     layer: packet-format
     testable: true
+    note: >-
+      Author's wording: The 16-octet Marker field MUST be set to all ones.
   'rfc4271:4.1:length':
     text: >-
-      The value of the Length field MUST always be at least 19 and no
-      greater than 4096.
+      The value of the Length field MUST always be at least 19 and no greater
+      than 4096, and MAY be further constrained, depending on the message type.
     section: '4.1'
     level: MUST
     layer: packet-format
     testable: true
-    note: Code annotation is on generator-side constraint (header_length > 0), weaker than RFC minimum of 19 due to stream_pos abstraction
+    note: >-
+      Code annotation is on generator-side constraint (header_length > 0),
+      weaker than RFC minimum of 19 due to stream_pos abstraction Author's
+      wording: The value of the Length field MUST always be at least 19 and no
+      greater than 4096.
   'rfc4271:4.1:length_min':
     text: >-
-      The Length field MUST have the smallest value required, given
-      the rest of the message.  Padding of extra data after the
-      message is not allowed.
+      "padding" of extra data after the message is not allowed. Therefore, the
+      Length field MUST have the smallest value required, given the rest of the
+      message.
     section: '4.1'
     level: MUST
     layer: packet-format
     testable: true
-    note: Per-type minimum length checks on receive path in bgp_header_message.ivy
+    note: >-
+      Per-type minimum length checks on receive path in bgp_header_message.ivy
+      Author's wording: The Length field MUST have the smallest value required,
+      given the rest of the message. Padding of extra data after the message is
+      not allowed.
 
   # --- Section 5.1: Path Attributes ---
   'rfc4271:5.1.1':
     text: >-
-      ORIGIN is a well-known mandatory attribute.  Its value SHOULD
-      NOT be changed by any other speaker.
+      ORIGIN is a well-known mandatory attribute. The ORIGIN attribute is
+      generated by the speaker that originates the associated routing
+      information. Its value SHOULD NOT be changed by any other speaker.
     section: '5.1.1'
     level: SHOULD NOT
     layer: update
     testable: true
-    note: Code annotation covers ORIGIN presence in established session, not value immutability
+    note: >-
+      Code annotation covers ORIGIN presence in established session, not value
+      immutability Author's wording: ORIGIN is a well-known mandatory attribute.
+      Its value SHOULD NOT be changed by any other speaker.
   'rfc4271:5.1.2':
     text: >-
-      AS_PATH is a well-known mandatory attribute that identifies
-      the autonomous systems through which routing information has
-      passed.
+      AS_PATH is a well-known mandatory attribute. This attribute identifies the
+      autonomous systems through which routing information carried in this
+      UPDATE message has passed.
     section: '5.1.2'
     level: MUST
     layer: update
     testable: true
-    note: Level MUST covers attribute existence (well-known mandatory); prepend behavior is SHOULD (see 5.1.2:external)
+    note: >-
+      Level MUST covers attribute existence (well-known mandatory); prepend
+      behavior is SHOULD (see 5.1.2:external) Author's wording: AS_PATH is a
+      well-known mandatory attribute that identifies the autonomous systems
+      through which routing information has passed.
   'rfc4271:5.1.2:internal':
     text: >-
       When a given BGP speaker advertises the route to an internal
@@ -280,13 +535,27 @@ requirements:
     note: Configurable peer_type derived from AS numbers; iBGP AS_PATH mutation check in as_path.handle
   'rfc4271:5.1.2:external':
     text: >-
-      When a given BGP speaker advertises the route to an external
-      peer, it prepends its own AS number to the AS_PATH.
+      b) When a given BGP speaker advertises the route to an external peer, the
+      advertising speaker updates the AS_PATH attribute as follows: 1) if the
+      first path segment of the AS_PATH is of type AS_SEQUENCE, the local system
+      prepends its own AS number as the last element of the sequence (put it in
+      the leftmost position with respect to the position of octets in the
+      protocol message). If the act of prepending will cause an overflow in the
+      AS_PATH segment (i.e., more than 255 ASes), it SHOULD prepend a new
+      segment of type AS_SEQUENCE and prepend its own AS number to this new
+      segment. 2) if the first path segment of the AS_PATH is of type AS_SET,
+      the local system prepends a new path segment of type AS_SEQUENCE to the
+      AS_PATH, including its own AS number in that segment. 3) if the AS_PATH is
+      empty, the local system creates a path segment of type AS_SEQUENCE, places
+      its own AS into that segment, and places that segment into the AS_PATH.
     section: '5.1.2'
     level: MUST
     layer: update
     testable: true
-    note: Configurable peer_type derived from AS numbers; eBGP AS prepend check in as_path.handle
+    note: >-
+      Configurable peer_type derived from AS numbers; eBGP AS prepend check in
+      as_path.handle Author's wording: When a given BGP speaker advertises the
+      route to an external peer, it prepends its own AS number to the AS_PATH.
   'rfc4271:5.1.3':
     text: >-
       NEXT_HOP is a well-known mandatory attribute that defines the
@@ -298,19 +567,24 @@ requirements:
     testable: true
   'rfc4271:5.1.4':
     text: >-
-      MULTI_EXIT_DISC is an optional non-transitive attribute that
-      MAY be used by a BGP speaker's Decision Process to discriminate
+      d) MULTI_EXIT_DISC (Type Code 4): This is an optional non-transitive
+      attribute that is a four-octet unsigned integer. The value of this
+      attribute MAY be used by a BGP speaker's Decision Process to discriminate
       among multiple entry points to a neighboring autonomous system.
-    section: '5.1.4'
+    section: '4.3'
     level: MAY
     layer: update
     testable: true
+    note: >-
+      Author's wording: MULTI_EXIT_DISC is an optional non-transitive attribute
+      that MAY be used by a BGP speaker's Decision Process to discriminate among
+      multiple entry points to a neighboring autonomous system.
 
   # --- Section 5: Attribute Flags ---
   'rfc4271:5:transitive':
     text: >-
       For well-known attributes, the Transitive bit MUST be set to 1.
-    section: '5'
+    section: '4.3'
     level: MUST
     layer: update
     testable: true
@@ -319,7 +593,7 @@ requirements:
     text: >-
       For well-known attributes and for optional non-transitive
       attributes, the Partial bit MUST be set to 0.
-    section: '5'
+    section: '4.3'
     level: MUST
     layer: update
     testable: true
@@ -328,26 +602,36 @@ requirements:
   # --- Section 6.4: NOTIFICATION Error Handling ---
   'rfc4271:6.4':
     text: >-
-      If a peer sends a NOTIFICATION message and the receiver detects
-      an error in that message, the error SHOULD be logged locally.
+      If a peer sends a NOTIFICATION message, and the receiver of the
+      message detects an error in that message, the receiver cannot use a
+      NOTIFICATION message to report this error back to the peer.  Any such
+      error (e.g., an unrecognized Error Code or Error Subcode) SHOULD be
+      noticed, logged locally, and brought to the attention of the
+      administration of the peer.  The means to do this, however, lies
+      outside the scope of this document.
     section: '6.4'
     level: SHOULD
     layer: error
-    testable: true
-    note: notification_error_logged relation set on NOTIFICATION receipt in bgp_notification_message.ivy
+    testable: false
+    reason: not-wire-observable
+    note: Local logging by the receiver is invisible to a wire-level tester, and RFC 4271 places the means outside its own scope. The model holds no witness.
 
   # --- Section 9.3: Route Selection Criteria ---
   'rfc4271:9.3':
     text: >-
-      The Decision Process selects routes for subsequent advertisement
-      by applying policies in the context of the BGP speaker's
-      configuration.  The local policy MAY further restrict the set
-      of routes to be advertised.
-    section: '9.3'
+      All routes in the Loc-RIB are processed into Adj-RIBs-Out according to
+      configured policy. This policy MAY exclude a route in the Loc-RIB from
+      being installed in a particular Adj-RIB-Out.
+    section: '9.1.3'
     level: MAY
     layer: update
     testable: true
-    note: route_policy_applied relation tracked in bgp_rib.ivy, set after UPDATE processing
+    note: >-
+      route_policy_applied relation tracked in bgp_rib.ivy, set after UPDATE
+      processing Author's wording: The Decision Process selects routes for
+      subsequent advertisement by applying policies in the context of the BGP
+      speaker's configuration. The local policy MAY further restrict the set of
+      routes to be advertised.
 
   # --- Message Length Requirements ---
   'rfc4271:4.2:min_length':
@@ -360,13 +644,18 @@ requirements:
     testable: true
   'rfc4271:4.3:min_length':
     text: >-
-      The minimum length of the UPDATE message is 23 octets -- 19
-      octets for the fixed header + 2 octets for the Withdrawn Routes
-      Length + 2 octets for the Total Path Attribute Length.
+      The minimum length of the UPDATE message is 23 octets -- 19 octets for the
+      fixed header + 2 octets for the Withdrawn Routes Length + 2 octets for the
+      Total Path Attribute Length (the value of Withdrawn Routes Length is 0 and
+      the value of Total Path Attribute Length is 0).
     section: '4.3'
     level: MUST
     layer: update
     testable: true
+    note: >-
+      Author's wording: The minimum length of the UPDATE message is 23 octets --
+      19 octets for the fixed header + 2 octets for the Withdrawn Routes Length
+      + 2 octets for the Total Path Attribute Length.
   'rfc4271:4.4:length':
     text: >-
       A KEEPALIVE message consists of only the message header and has
@@ -381,55 +670,91 @@ requirements:
     text: >-
       ATOMIC_AGGREGATE is a well-known discretionary attribute of
       length 0.
-    section: '5.1.6'
+    section: '4.3'
     level: SHOULD
     layer: update
     testable: true
   'rfc4271:5.1.7':
     text: >-
-      AGGREGATOR is an optional transitive attribute of length 6
-      containing the last AS number that formed the aggregate route
-      and the IP address of the BGP speaker that formed it.
-    section: '5.1.7'
+      AGGREGATOR is an optional transitive attribute of length 6. The attribute
+      contains the last AS number that formed the aggregate route (encoded as 2
+      octets), followed by the IP address of the BGP speaker that formed the
+      aggregate route (encoded as 4 octets).
+    section: '4.3'
     level: MAY
     layer: update
     testable: true
-    note: Handler with flag validation in bgp_path_attribute.ivy aggregator.handle
+    note: >-
+      Handler with flag validation in bgp_path_attribute.ivy aggregator.handle
+      Author's wording: AGGREGATOR is an optional transitive attribute of length
+      6 containing the last AS number that formed the aggregate route and the IP
+      address of the BGP speaker that formed it.
 
   # --- Section 6.7: Cease ---
   'rfc4271:6.7':
     text: >-
-      In the absence of any fatal errors, a BGP peer MAY choose at
-      any given time to close its BGP connection by sending the
-      NOTIFICATION message with the Error Code Cease.
+      In the absence of any fatal errors (that are indicated in this section), a
+      BGP peer MAY choose, at any given time, to close its BGP connection by
+      sending the NOTIFICATION message with the Error Code Cease.
     section: '6.7'
     level: MAY
     layer: error
     testable: true
+    note: >-
+      Author's wording: In the absence of any fatal errors, a BGP peer MAY
+      choose at any given time to close its BGP connection by sending the
+      NOTIFICATION message with the Error Code Cease.
 
   # --- Section 6.3: UPDATE Message Error Subcodes (RFC 4271) ---
   'rfc4271:6.3:malformed_attribute_list':
     text: >-
-      If the Withdrawn Routes Length or Total Attribute Length is too
-      large (i.e., if Withdrawn Routes Length + Total Attribute Length
-      + 23 exceeds the message Length), then the Error Subcode MUST be
-      set to Malformed Attribute List. Also: if any attribute appears
-      more than once.
+      If the Withdrawn Routes Length or Total Attribute Length is too large
+      (i.e., if Withdrawn Routes Length + Total Attribute Length + 23 exceeds
+      the message Length), then the Error Subcode MUST be set to Malformed
+      Attribute List.
     section: '6.3'
     level: MUST
     layer: error
     testable: true
-    note: Detect at bgp_update_message_event after-block
+    witness: runtime
+    note: >-
+      COVERED (length-arithmetic trigger only) by
+      bgp_tests/speaker_tests/bgp_speaker_test_update_malformed.ivy. The
+      malformed_attr_list scenario declares Withdrawn Routes Length = 100 while
+      emitting no withdrawn-route octets and lowering the message Length, so the
+      receiver must answer NOTIFICATION(update_mess_error,
+      malformed_attribute_list); the tagged require in that test's _finalize
+      asserts the subcode arrived. WITNESS CLASS = runtime, NOT an ivy_check
+      proof obligation: _finalize is an export action, so
+      ivy_isolate.py:1497-1505 converts its requires to assumptions. It is
+      genuinely evaluated (ivy_to_cpp.py:7793 excludes ext:_finalize from the
+      random action pool; :7817 calls it at end of run) and a failure prints
+      assumption_failed(...), mapped to NON_COMPLIANT by
+      panther_ivy/_shared.py:43 -- but ivy_to_cpp.py:7139-7141 suppresses the
+      non-zero exit, so read the PANTHER verdict, never $?. Proven only by
+      ivy_iut_test against a real peer. STILL OPEN: the second trigger in this
+      requirement -- "If any attribute appears more than once in the UPDATE
+      message, then the Error Subcode MUST be set to Malformed Attribute List"
+      -- is NOT covered. This tag credits the length arithmetic only. Author's
+      wording: If the Withdrawn Routes Length or Total Attribute Length is too
+      large (i.e., if Withdrawn Routes Length + Total Attribute Length + 23
+      exceeds the message Length), then the Error Subcode MUST be set to
+      Malformed Attribute List. Also: if any attribute appears more than once.
   'rfc4271:6.3:unrecognized_well_known_attribute':
     text: >-
-      If any of the well-known mandatory attributes are not recognized,
-      then the Error Subcode MUST be set to Unrecognized Well-known
-      Attribute. The Data field MUST contain the unrecognized attribute.
+      If any of the well-known mandatory attributes are not recognized, then the
+      Error Subcode MUST be set to Unrecognized Well-known Attribute. The Data
+      field MUST contain the unrecognized attribute (type, length, and value).
     section: '6.3'
     level: MUST
     layer: error
     testable: true
-    note: Deferred — annotation skeleton only; detection requires deserializer extension
+    note: >-
+      Deferred — annotation skeleton only; detection requires deserializer
+      extension Author's wording: If any of the well-known mandatory attributes
+      are not recognized, then the Error Subcode MUST be set to Unrecognized
+      Well-known Attribute. The Data field MUST contain the unrecognized
+      attribute.
   'rfc4271:6.3:attribute_flags_error':
     text: >-
       If any recognized attribute has Attribute Flags that conflict with
@@ -452,14 +777,18 @@ requirements:
     note: Deferred — annotation skeleton only
   'rfc4271:6.3:invalid_origin_attribute':
     text: >-
-      If the ORIGIN attribute has an undefined value, then the Error
-      Subcode MUST be set to Invalid Origin Attribute. The Data field
-      MUST contain the attribute (type, length, and value).
+      If the ORIGIN attribute has an undefined value, then the Error Subcode
+      MUST be set to Invalid Origin Attribute. The Data field MUST contain the
+      unrecognized attribute (type, length, and value).
     section: '6.3'
     level: MUST
     layer: error
     testable: true
-    note: Worked detection at path_attr.origin.handle after-block (f.value > 2)
+    note: >-
+      Worked detection at path_attr.origin.handle after-block (f.value > 2)
+      Author's wording: If the ORIGIN attribute has an undefined value, then the
+      Error Subcode MUST be set to Invalid Origin Attribute. The Data field MUST
+      contain the attribute (type, length, and value).
   'rfc4271:6.3:invalid_next_hop_attribute_syntactic':
     text: >-
       If the NEXT_HOP attribute field is syntactically incorrect, then
@@ -471,17 +800,28 @@ requirements:
     note: Worked detection at path_attr.next_hop.handle after-block (Phase 5 prereq-gated; downgrades to annotation-only if a value-bound require excludes the violation)
   'rfc4271:6.3:invalid_next_hop_attribute_semantic':
     text: >-
-      The IP address in the NEXT_HOP MUST meet semantic criteria:
-      (a) MUST NOT be the IP address of the receiving speaker;
-      (b) for eBGP one-hop, MUST be sender's connecting IP or share a
-      subnet with receiver. On semantic error, error SHOULD be logged
-      and route SHOULD be ignored; NOTIFICATION SHOULD NOT be sent and
-      connection SHOULD NOT be closed.
+      The IP address in the NEXT_HOP MUST meet the following criteria to be
+      considered semantically correct: a) It MUST NOT be the IP address of the
+      receiving speaker. b) In the case of an EBGP, where the sender and
+      receiver are one IP hop away from each other, either the IP address in the
+      NEXT_HOP MUST be the sender's IP address that is used to establish the BGP
+      connection, or the interface associated with the NEXT_HOP IP address MUST
+      share a common subnet with the receiving BGP speaker. If the NEXT_HOP
+      attribute is semantically incorrect, the error SHOULD be logged, and the
+      route SHOULD be ignored. In this case, a NOTIFICATION message SHOULD NOT
+      be sent, and the connection SHOULD NOT be closed.
     section: '6.3'
     level: SHOULD
     layer: error
     testable: true
-    note: Deferred — non-NOTIFICATION path, requires prefix_ignored relation
+    note: >-
+      Deferred — non-NOTIFICATION path, requires prefix_ignored relation
+      Author's wording: The IP address in the NEXT_HOP MUST meet semantic
+      criteria: (a) MUST NOT be the IP address of the receiving speaker; (b) for
+      eBGP one-hop, MUST be sender's connecting IP or share a subnet with
+      receiver. On semantic error, error SHOULD be logged and route SHOULD be
+      ignored; NOTIFICATION SHOULD NOT be sent and connection SHOULD NOT be
+      closed.
   'rfc4271:6.3:malformed_as_path':
     text: >-
       The AS_PATH attribute is checked for syntactic correctness. If the
@@ -494,16 +834,22 @@ requirements:
     note: Deferred — current as_path around-block requires (line 322 segment_type ∈ {1,2}, line 314 f.path.end > 0) gate malformed paths out; needs receive-side parallel path
   'rfc4271:6.3:malformed_as_path_leftmost_as':
     text: >-
-      If the UPDATE message is received from an external peer, the
-      local system MAY check whether the leftmost AS in the AS_PATH
-      attribute is equal to the autonomous system number of the peer
-      that sent the message. If not, the Error Subcode MUST be set to
+      If the UPDATE message is received from an external peer, the local system
+      MAY check whether the leftmost (with respect to the position of octets in
+      the protocol message) AS in the AS_PATH attribute is equal to the
+      autonomous system number of the peer that sent the message. If the check
+      determines this is not the case, the Error Subcode MUST be set to
       Malformed AS_PATH.
     section: '6.3'
     level: MAY
     layer: error
     testable: true
-    note: Deferred — annotation only; check is OPTIONAL per RFC
+    note: >-
+      Deferred — annotation only; check is OPTIONAL per RFC Author's wording: If
+      the UPDATE message is received from an external peer, the local system MAY
+      check whether the leftmost AS in the AS_PATH attribute is equal to the
+      autonomous system number of the peer that sent the message. If not, the
+      Error Subcode MUST be set to Malformed AS_PATH.
   'rfc4271:6.3:optional_attribute_error':
     text: >-
       If an optional attribute is recognized, then the value of this
@@ -527,14 +873,17 @@ requirements:
     note: Deferred — annotation skeleton only
   'rfc4271:6.3:nlri_semantic_error':
     text: >-
-      If a prefix in the NLRI field is semantically incorrect (e.g.,
-      unexpected multicast IP address), an error SHOULD be logged
-      locally, and the prefix SHOULD be ignored.
+      If a prefix in the NLRI field is semantically incorrect (e.g., an
+      unexpected multicast IP address), an error SHOULD be logged locally, and
+      the prefix SHOULD be ignored.
     section: '6.3'
     level: SHOULD
     layer: error
     testable: true
-    note: Deferred — non-NOTIFICATION path
+    note: >-
+      Deferred — non-NOTIFICATION path Author's wording: If a prefix in the NLRI
+      field is semantically incorrect (e.g., unexpected multicast IP address),
+      an error SHOULD be logged locally, and the prefix SHOULD be ignored.
   'rfc4271:6.3:no_nlri_valid_update':
     text: >-
       An UPDATE message that contains correct path attributes, but no
@@ -544,3 +893,133 @@ requirements:
     layer: update
     testable: true
     note: Already permitted by bgp_update_message_event around-block (no require on NLRI presence); annotation only
+  'rfc4271:8.2.1:session_attributes':
+    text: >-
+      Session attributes required (mandatory) for each connection are: 1) State
+      2) ConnectRetryCounter 3) ConnectRetryTimer 4) ConnectRetryTime 5)
+      HoldTimer 6) HoldTime 7) KeepaliveTimer 8) KeepaliveTime The state session
+      attribute indicates the current state of the BGP FSM. The
+      ConnectRetryCounter indicates the number of times a BGP peer has tried to
+      establish a peer session.
+    section: '8'
+    level: MUST
+    layer: fsm
+    testable: true
+    witness: structural
+    note: >-
+      Realized by the per-connection declarations at
+      bgp_utils/bgp_time.ivy:24-26 (connect_retry_time / connect_retry_counter /
+      connect_retry_timer_running) plus hold and keepalive above them.
+      STRUCTURAL witness: a declaration is not a checkable predicate, so this
+      earns coverage credit without adding verification strength. Discount it
+      when auditing coverage integrity. Author's wording: Session attributes
+      required (mandatory) for each connection are: 1) State 2)
+      ConnectRetryCounter 3) ConnectRetryTimer 4) ConnectRetryTime 5) HoldTimer
+      6) HoldTime 7) KeepaliveTimer 8) KeepaliveTime. The state session
+      attribute indicates the current state of the BGP FSM. The
+      ConnectRetryCounter indicates the number of times a BGP peer has tried to
+      establish a peer session.
+  'rfc4271:8.1.3':
+    text: >-
+      Event 9: ConnectRetryTimer_Expires Definition: An event generated when the
+      ConnectRetryTimer expires. Status: Mandatory
+    section: '8.1.3'
+    level: MUST
+    layer: timer
+    testable: true
+    note: >-
+      Author's wording: Event 9: ConnectRetryTimer_Expires. Definition: An event
+      generated when the ConnectRetryTimer expires. Status: Mandatory.
+  'rfc4271:8.2.2:connect':
+    text: >-
+      In response to the ConnectRetryTimer_Expires event (Event 9), the local
+      system: - drops the TCP connection, - restarts the ConnectRetryTimer, -
+      stops the DelayOpenTimer and resets the timer to zero, - initiates a TCP
+      connection to the other BGP peer, - continues to listen for a connection
+      that may be initiated by the remote BGP peer, and - stays in the Connect
+      state.
+    section: '8.2.2'
+    level: MUST
+    layer: fsm
+    testable: true
+    note: >-
+      Author's wording: In response to the ConnectRetryTimer_Expires event
+      (Event 9), the local system drops the TCP connection, restarts the
+      ConnectRetryTimer, stops the DelayOpenTimer and resets the timer to zero,
+      initiates a TCP connection to the other BGP peer, continues to listen for
+      a connection that may be initiated by the remote BGP peer, and stays in
+      the Connect state.
+  'rfc4271:10:connect_retry_time':
+    text: >-
+      ConnectRetryTime is a mandatory FSM attribute that stores the initial
+      value for the ConnectRetryTimer. The suggested default value for the
+      ConnectRetryTime is 120 seconds.
+    section: '10'
+    level: MUST
+    layer: timer
+    testable: true
+    witness: structural
+    note: >-
+      Realized by the assignment at bgp_utils/bgp_time.ivy:36
+      (connect_retry_time(C) := 120). STRUCTURAL witness: an assignment is not a
+      checkable predicate -- the same class as rfc4271:4.1:marker, which the
+      2026-09-08 coverage-integrity audit flagged. Earns credit without adding
+      verification strength; discount it when auditing.
+  'rfc4271:8.1.2':
+    text: >-
+      Event 2: ManualStop Definition: Local system administrator manually stops
+      the peer connection. Status: Mandatory
+    section: '8.1.2'
+    level: MUST
+    layer: fsm
+    testable: true
+    note: >-
+      Author's wording: Event 2: ManualStop. Definition: Local system
+      administrator manually stops the peer connection. Status: Mandatory. In
+      response to a ManualStop event the local system drops the TCP connection,
+      releases all BGP resources, sets ConnectRetryCounter to zero, stops the
+      ConnectRetryTimer and sets ConnectRetryTimer to zero, and changes its
+      state to Idle.
+  'rfc4271:8.1.4':
+    text: >-
+      Event 16: Tcp_CR_Acked Definition: Event indicating the local system's
+      request to establish a TCP connection to the remote peer. The local
+      system's TCP connection sent a TCP SYN, received a TCP SYN/ACK message,
+      and sent a TCP ACK. Status: Mandatory Event 17: TcpConnectionConfirmed
+      Definition: Event indicating that the local system has received a
+      confirmation that the TCP connection has been established by the remote
+      site. The remote peer's TCP engine sent a TCP SYN. The local peer's TCP
+      engine sent a SYN, ACK message and now has received a final ACK. Status:
+      Mandatory Event 18: TcpConnectionFails Definition: Event indicating that
+      the local system has received a TCP connection failure notice. The remote
+      BGP peer's TCP machine could have sent a FIN. The local peer would respond
+      with a FIN-ACK. Another possibility is that the local peer indicated a
+      timeout in the TCP connection and downed the connection. Status: Mandatory
+    section: '8.1.4'
+    level: MUST
+    layer: fsm
+    testable: true
+    note: >-
+      Author's wording: Event 16 Tcp_CR_Acked and Event 17
+      TcpConnectionConfirmed indicate the TCP connection has been established;
+      Event 18 TcpConnectionFails indicates the local system has received a TCP
+      connection failure notice. All three are Mandatory.
+  'rfc4271:8.2.2:active':
+    text: >-
+      In response to a ConnectRetryTimer_Expires event (Event 9), the local
+      system: - restarts the ConnectRetryTimer (with initial value), - initiates
+      a TCP connection to the other BGP peer, - continues to listen for a TCP
+      connection that may be initiated by a remote BGP peer, and - changes its
+      state to Connect.
+    section: '8.2.2'
+    level: MUST
+    layer: fsm
+    testable: true
+    note: >-
+      Author's wording: If a TcpConnectionFails event (Event 18) is received in
+      OpenSent, the local system closes the BGP connection, restarts the
+      ConnectRetryTimer, continues to listen for a connection that may be
+      initiated by the remote BGP peer, and changes its state to Active. In the
+      Active state, the ConnectRetryTimer_Expires event (Event 9) restarts the
+      ConnectRetryTimer with the initial value, initiates a TCP connection to
+      the other BGP peer, continues to listen, and changes its state to Connect.

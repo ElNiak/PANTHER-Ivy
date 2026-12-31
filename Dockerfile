@@ -163,6 +163,24 @@ RUN python3.10 -m pip install pexpect \
     pydot \
     progressbar2
 
+# Two BabbleSim libraries for simulated radio devices; no shipped model uses them yet.
+ARG BSIM_BASE_COMMIT=b40fdb2f98409a3c3b596f1595e50e39b78491d9
+RUN git clone --quiet https://github.com/BabbleSim/base.git /tmp/bsim_base && \
+    git -C /tmp/bsim_base checkout --quiet "${BSIM_BASE_COMMIT}" && \
+    mkdir -p /tmp/bsim_obj && cd /tmp/bsim_base && \
+    for f in libUtilv1/src/*.c; do \
+        gcc -std=gnu99 -fPIC -O2 -I libUtilv1/src -c "$f" \
+            -o "/tmp/bsim_obj/u_$(basename "$f" .c).o" || exit 1; \
+    done && \
+    for f in libPhyComv1/src/*.c; do \
+        gcc -std=gnu99 -fPIC -O2 -I libUtilv1/src -I libPhyComv1/src -c "$f" \
+            -o "/tmp/bsim_obj/p_$(basename "$f" .c).o" || exit 1; \
+    done && \
+    ar rcs /usr/local/lib/libUtilv1.a /tmp/bsim_obj/u_*.o && \
+    ar rcs /usr/local/lib/libPhyComv1.a /tmp/bsim_obj/p_*.o && \
+    cp libUtilv1/src/*.h libPhyComv1/src/*.h /usr/local/include/ && \
+    cd / && rm -rf /tmp/bsim_base /tmp/bsim_obj
+
 # =============================================================================
 # STAGE 2: Z3-BUILDER - Isolated Z3 compilation
 # Only rebuilds when submodules/z3/, patches/, or build_submodules.py change.
@@ -211,7 +229,11 @@ WORKDIR /opt/panther_ivy/
 # Copy application files (order: stable first, volatile last)
 ADD setup.py build_submodules.py pyproject.toml /opt/panther_ivy/
 ADD patches /opt/panther_ivy/patches/
-ADD submodules /opt/panther_ivy/submodules/
+# Copy only the submodules this stage builds (build_submodules.py --skip-z3);
+# the z3-builder stage copies z3.
+ADD submodules/picotls /opt/panther_ivy/submodules/picotls/
+ADD submodules/aiger /opt/panther_ivy/submodules/aiger/
+ADD submodules/abc /opt/panther_ivy/submodules/abc/
 ADD ivy /opt/panther_ivy/ivy/
 ADD lib /opt/panther_ivy/lib/
 
@@ -241,10 +263,39 @@ RUN apt-get update && \
     build-essential git ninja-build binutils gcc g++ gdb && \
     rm -rf /var/lib/apt/lists/*
 
+# Pick the pip Z3 version per architecture. Measured 2026-09-09 on linux/arm64:
+#
+#   4.13.4.0  DOES ship an aarch64 wheel, but it is manylinux_2_34 (glibc >=
+#             2.34) and this base is Ubuntu 20.04 / glibc 2.31 -- so pip finds
+#             no COMPATIBLE wheel, falls back to the sdist, and the source
+#             build dies with
+#             "c++: error: unrecognized command line option '-std=c++20'"
+#   4.13.0.0  same manylinux_2_34 aarch64 wheel; fails one step later, at load
+#             time -> "version `GLIBC_2.34' not found"
+#   4.12.2.0  newest aarch64 wheel that LOADS on glibc 2.31 AND ships include/,
+#             which the Z3_SOURCE=pip branch below needs for C++ compilation
+#
+# Do NOT "fix" this by finding a newer version that has an aarch64 wheel -- both
+# rejected versions have one. The wheel must also be manylinux_2_31 or older.
+#
+# amd64 keeps 4.13.4.0 exactly as before, and is unaffected by the glibc floor:
+# its wheel is manylinux_2_17_x86_64.manylinux2014_x86_64 (glibc >= 2.17), which
+# 2.31 satisfies. This only unblocks arm64, where the
+# Z3_SOURCE=local fallback (4.7.1) segfaults in smt::mam_impl::insert during
+# Z3_solver_push, killing every Ivy tester run.
+ARG TARGETARCH
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+        echo "4.12.2.0" > /tmp/z3_pip_version; \
+    else \
+        echo "4.13.4.0" > /tmp/z3_pip_version; \
+    fi && \
+    echo "Z3 pip version for ${TARGETARCH:-unknown}: $(cat /tmp/z3_pip_version)"
+
 # Build remaining submodules (skip Z3) + install
 # BUILD_MODE passed inline to avoid invalidating COPY layers on mode change
 # NOTE: When Z3_SOURCE=local, both Python bindings and C++ test binaries
-#   use Z3 4.7.1 from the submodule. When Z3_SOURCE=pip, Python uses 4.13.4.0.
+#   use Z3 4.7.1 from the submodule. When Z3_SOURCE=pip, Python uses the
+#   architecture-appropriate pip version selected just above.
 RUN BUILD_MODE=${BUILD_MODE} python3.10 build_submodules.py --skip-z3 && \
     if [ "$Z3_SOURCE" = "local" ]; then \
         # Install locally-built Z3 Python bindings as the system 'z3' package. \
@@ -256,7 +307,7 @@ RUN BUILD_MODE=${BUILD_MODE} python3.10 build_submodules.py --skip-z3 && \
         sudo python3.10 -m pip install /tmp/z3-pkg/ && \
         rm -rf /tmp/z3-pkg ; \
     else \
-        sudo python3.10 -m pip install z3-solver==4.13.4.0 && \
+        sudo python3.10 -m pip install z3-solver==$(cat /tmp/z3_pip_version) && \
         # Copy pip z3-solver's C++ headers and shared library to where
         # ivy_to_cpp.py's get_lib_dirs() expects them (ivy/include/, ivy/lib/).
         Z3_PKG_DIR=$(python3.10 -c "import z3; import os; print(os.path.dirname(os.path.abspath(z3.__file__)))") && \
@@ -297,9 +348,9 @@ RUN BUILD_MODE=${BUILD_MODE} python3.10 build_submodules.py --skip-z3 && \
         if [ -f ivy/lib/libz3.so ] || ls ivy/lib/libz3* >/dev/null 2>&1; then \
             echo "/opt/panther_ivy/ivy/lib" | sudo tee /etc/ld.so.conf.d/panther-z3.conf && \
             sudo ldconfig && \
-            echo "Z3_SOURCE=pip: Python=4.13.4.0, C++ headers+lib copied to ivy/{include,lib}"; \
+            echo "Z3_SOURCE=pip: Python=$(cat /tmp/z3_pip_version), C++ headers+lib copied to ivy/{include,lib}"; \
         else \
-            echo "Z3_SOURCE=pip: Python=4.13.4.0 (pip z3-solver, no C++ artifacts copied)"; \
+            echo "Z3_SOURCE=pip: Python=$(cat /tmp/z3_pip_version) (pip z3-solver, no C++ artifacts copied)"; \
         fi; \
     fi
 

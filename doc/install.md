@@ -3,6 +3,10 @@ layout: page
 title: Installing IVy
 ---
 
+This page describes the original Ivy. It does not install PANTHER-Ivy, the fork
+that this repository holds: for that, follow
+[PANTHER's installation guide](https://github.com/ElNiak/PANTHER/blob/production/INSTALL.md).
+
 There are two ways to install ivy:
 
 1. [Install from source](#source)

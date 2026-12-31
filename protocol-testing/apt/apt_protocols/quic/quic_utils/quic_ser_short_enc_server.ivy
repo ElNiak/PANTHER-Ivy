@@ -116,10 +116,10 @@ object quic_ser_short_enc_server = {}
                 case quic_s_dcid:
                 {
                     if((res != 0 && res != 1) || scid_h_server == 0) {
-                        setn(res,scid_h_server); //scid_h_server
+                        quic_write_cid(*this,res,scid_h_server); //scid_h_server
                     }
                     else {
-                        setn(res,8);
+                        quic_write_cid(*this,res,8);
                     }
                     std::cerr << "ser short res dcid 2 " << res << "\n";
                     state = quic_s_payload;

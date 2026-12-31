@@ -174,6 +174,9 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
             #     pkt.token := expected_token;
             # };
             var expected_token := tls_api.upper.get_old_retry_token;
+            if expected_token.end = 0 {
+                call end_without_token;
+            };
             pkt.token := expected_token;
         } else {
             require pkt.token.end = 0;
@@ -189,6 +192,16 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
     };
 }
 import action show_token_retry(v:stream_data)
+
+# Without a stored token this test has nothing to try on the server. It then says so
+# and stops before its first packet: the server is not to blame.
+
+action end_without_token = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester has no stored token to send)" << std::endl;
+    exit(0);
+    >>>
+}
 
 # The protocol specification describes all the events occurring the
 # system at all protocol layers. When constructing the test mirror,
@@ -342,9 +355,7 @@ before frame.stream_data_blocked.handle(f:frame.stream_data_blocked,scid:cid,dci
     }
 }
 
-# Generate max_data frames only for the environment process(es). Here, for
-# non-generated frames, we check that the max_data value doesn't decrease.
-# This is not forbidden, but it seems like a good thing to check.
+# Generate max_data frames only for the environment process(es).
 
 before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
     if _generating {
@@ -352,7 +363,8 @@ before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos); #TODO
+        # A lower limit than before is accepted: "it is not an error to advertise a
+        # smaller limit, but the smaller limit has no effect." [rfc9000:4.1]
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 # TEMORARY: commented out until fixed

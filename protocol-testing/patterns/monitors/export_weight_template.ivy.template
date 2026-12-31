@@ -10,14 +10,16 @@
 #
 # Placeholders:
 #   {prot}           - protocol name, lowercase (e.g., "quic", "bgp")
-#   {PROT}           - protocol name, UPPERCASE
 #   {base_test}      - base test file to include (e.g., "quic_server_test")
 #   {frame_type}     - specific frame/message type being tested
 #
+# Author writes:
+#   (none)
+#
 # Cross-references:
-#   - Extends:    finalize_template.ivy (often combined in same file)
+#   - Extends:    finalize_template.ivy.template (often combined in same file)
 #   - Depends on: base test file that defines the common test structure
-#   - Related:    before_after_template.ivy (before monitors for constraints)
+#   - Related:    before_after_template.ivy.template (before monitors for constraints)
 #
 # Decision points:
 #   1. Which actions to export (each export = one degree of freedom for generator)

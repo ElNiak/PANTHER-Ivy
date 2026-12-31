@@ -61,7 +61,7 @@ include quic_loss_recovery
 include quic_congestion_control
 
 include ivy_quic_server
-include ivy_quic_client 
+include ivy_quic_client
 # include ivy_quic_client_server
 # include ivy_quic_attacker_client
 # include ivy_quic_target
@@ -82,7 +82,7 @@ include ivy_quic_client
 ######## Test type config
 
 relation initial_keys_set(C:cid)
-relation tp_client_set # (C:cid) TODO strange segfault for level 2 not set with quant 
+relation tp_client_set # (C:cid) TODO strange segfault for level 2 not set with quant
 
 function client_initial_rcid : cid
 function client_initial_scid : cid
@@ -127,13 +127,13 @@ var server_cid_alt : cid
 
 instance ip_endpoints : array(index,ip.endpoint)
 # instance endpoints : array(index,endpoint)
-relation allowed_migration 
+relation allowed_migration
 relation allowed_multiple_migration
 
 relation first_datagram_received
 function last_datagram_received_size : stream_pos
 
-# for client & server tests 
+# for client & server tests
 relation version_negociated
 function initial_version : version # init in each entities/test
 relation negocation_of_version(E:ip.endpoint)
@@ -144,7 +144,7 @@ after init {
     zero_rtt_server_test := false;
     allowed_migration          := true;
     allowed_multiple_migration := false;
-    
+
     version_negociated := false;
     negocation_of_version_initiated(E) := false;
     negocation_of_version(E):=  false;
@@ -153,10 +153,10 @@ after init {
     last_datagram_received_size := 0;
 
     nclients := 1;
-    # the_cids := 
+    # the_cids :=
 }
 
-######## RTT config 
+######## RTT config
 
 # var early_data_end : stream_data
 # after init {
@@ -212,14 +212,14 @@ after init {
         v1 := v1.append(0x0);
         v1 := v1.append(0x22); # TODO
         supported_versions_bv := supported_versions_bv.append(0xff000022);
-        initial_version := 0xff000022; 
+        initial_version := 0xff000022;
     } else if iversion = 29 {
         v1 := v1.append(0xff);
         v1 := v1.append(0x0);
         v1 := v1.append(0x0);
         v1 := v1.append(0x1d); # TODO
         supported_versions_bv := supported_versions_bv.append(0xff00001d);
-        initial_version := 0xff00001d; 
+        initial_version := 0xff00001d;
     } else if iversion = 28 {
         v1 := v1.append(0xff);
         v1 := v1.append(0x0);
@@ -262,11 +262,11 @@ after init {
 #             call undefined_host_error(host,s,src);
 #         };
 #     }
-    
+
 # }
 
 # For logging purposes. This logs the decoded packets received from the network, before
-# event inference. 
+# event inference.
 
 
 import action recv_packet(host:endpoint_id,src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet)
@@ -277,6 +277,8 @@ import action padding_packet_event(host:endpoint_id,src:ip.endpoint,dst:ip.endpo
 
 # This received packets that are undecryptable
 import action undecryptable_packet_event(host:endpoint_id,src:ip.endpoint,dst:ip.endpoint,pkt:stream_data)
+# and ends the run when one of them is a stateless reset
+include quic_stateless_reset
 import action on_purpose_lost_packet_event(host:endpoint_id,src:ip.endpoint,pkt:net_prot.arr)
 
 # import action undefined_host_error(host:endpoint_id, s:quic_net.socket, src:ip.endpoint)
@@ -288,7 +290,7 @@ import action on_purpose_lost_packet_event(host:endpoint_id,src:ip.endpoint,pkt:
 # --------------------
 
 # Here, we connect protocol events at the security layer to API calls of the
-# TLS 1.3 service (a part of the test locale). 
+# TLS 1.3 service (a part of the test locale).
 #
 #
 # TLS send event shim
@@ -320,7 +322,7 @@ implement tls_api.lower.send(tls_id:tls_api.id, bytes:stream_data, lev:tls_api.l
         var e := quic_packet_type.initial if lev = 0
                 else (quic_packet_type.handshake if lev = 2 else quic_packet_type.zero_rtt);
         if(bytes.value(0) = 0x4 & bytes.segment(bytes.end-4,bytes.end) = early_data_end) {
-            e := quic_packet_type.one_rtt; # TODO 
+            e := quic_packet_type.one_rtt; # TODO
         };
         # };
 
@@ -340,15 +342,15 @@ implement tls_api.lower.send(tls_id:tls_api.id, bytes:stream_data, lev:tls_api.l
         #     the_cid_used          := the_cid_used.append(the_cid);
         #     # last_connection_id    := client_current_connection_id;
         #     client_current_connection_id := client_current_connection_id.next;
-            
+
         #     client.ep.port        := client.ep.port + 1;
         #     client.set_tls_id(client_current_connection_id);
-            
+
         #     sock     := quic_net.open(endpoint_id.client,client.ep);
         #     sock_alt := sock; # quic_net.open(endpoint_id.client_alt,client_alt);
         #     sock_vn  := sock; # quic_net.open(endpoint_id.client_vn,client_vn);
         #      # server.set_tls_id(client_current_connection_id.next);
-    
+
         #     cid_map_tls_id(the_cid) := client_current_connection_id;
         #     ep_map_tls_id(client.ep)   := client_current_connection_id;
         #     ep_map_cid(client.ep)      := the_cid;
@@ -360,10 +362,10 @@ implement tls_api.lower.send(tls_id:tls_api.id, bytes:stream_data, lev:tls_api.l
         #     call show_dev( client.ep,server.ep,the_cid,dcid,src_tls_id(client.ep));
         #     number_of_open_connection(server.ep) := number_of_open_connection(server.ep) + 1;
         #     used_client_ports(client.ep.port) := true;
-    
+
         #     var extns := tls_extensions.empty;
         #     extns := extns.append(make_transport_parameters);
-        #     call tls_api.upper.create(client_current_connection_id,false,extns); 
+        #     call tls_api.upper.create(client_current_connection_id,false,extns);
         #     # the_cid := next_cid(the_cid);
         #     # # server_cid := next_cid(server_cid);
         #     # # nonce_cid(the_cid) := server_cid;
@@ -373,14 +375,14 @@ implement tls_api.lower.send(tls_id:tls_api.id, bytes:stream_data, lev:tls_api.l
         #     # client.ep.port        := client.ep.port + 1;
         #     # used_client_ports(client.ep.port) := true;
         #     # client.set_tls_id(client_current_connection_id);
-            
+
         #     # sock     := quic_net.open(endpoint_id.client,client.ep);
         #     # sock_alt := sock; # quic_net.open(endpoint_id.client_alt,client_alt);
         #     # sock_vn  := sock; # quic_net.open(endpoint_id.client_vn,client_vn);
         #     #     # server.set_tls_id(client_current_connection_id.next);
         #     # var extns := tls_extensions.empty;
         #     # extns := extns.append(make_transport_parameters);
-        #     # call tls_api.upper.create(client_current_connection_id,false,extns); 
+        #     # call tls_api.upper.create(client_current_connection_id,false,extns);
         # }
     }
 }
@@ -397,10 +399,10 @@ after tls_send_event(src:ip.endpoint, dst:ip.endpoint, scid:cid, dcid:cid, data 
     #     the_cid_used          := the_cid_used.append(the_cid);
     #     # last_connection_id    := client_current_connection_id;
     #     client_current_connection_id := client_current_connection_id.next;
-        
+
     #     client.ep.port        := client.ep.port + 1;
     #     client.set_tls_id(client_current_connection_id);
-        
+
     #     sock     := quic_net.open(endpoint_id.client,client.ep);
     #     sock_alt := sock; # quic_net.open(endpoint_id.client_alt,client_alt);
     #     sock_vn  := sock; # quic_net.open(endpoint_id.client_vn,client_vn);
@@ -420,7 +422,7 @@ after tls_send_event(src:ip.endpoint, dst:ip.endpoint, scid:cid, dcid:cid, data 
 
     #     var extns := tls_extensions.empty;
     #     extns := extns.append(make_transport_parameters);
-    #     call tls_api.upper.create(client_current_connection_id,false,extns); 
+    #     call tls_api.upper.create(client_current_connection_id,false,extns);
     #     # the_cid := next_cid(the_cid);
     #     # # server_cid := next_cid(server_cid);
     #     # # nonce_cid(the_cid) := server_cid;
@@ -430,14 +432,14 @@ after tls_send_event(src:ip.endpoint, dst:ip.endpoint, scid:cid, dcid:cid, data 
     #     # client.ep.port        := client.ep.port + 1;
     #     # used_client_ports(client.ep.port) := true;
     #     # client.set_tls_id(client_current_connection_id);
-        
+
     #     # sock     := quic_net.open(endpoint_id.client,client.ep);
     #     # sock_alt := sock; # quic_net.open(endpoint_id.client_alt,client_alt);
     #     # sock_vn  := sock; # quic_net.open(endpoint_id.client_vn,client_vn);
     #     #     # server.set_tls_id(client_current_connection_id.next);
     #     # var extns := tls_extensions.empty;
     #     # extns := extns.append(make_transport_parameters);
-    #     # call tls_api.upper.create(client_current_connection_id,false,extns); 
+    #     # call tls_api.upper.create(client_current_connection_id,false,extns);
     # }
 }
 
@@ -491,7 +493,7 @@ after tls.handshake_data_event(src : ip.endpoint, dst : ip.endpoint, data:stream
 
 after tls_client_initial_request(src:ip.endpoint,dst:ip.endpoint,nonce:cid, pversion:version, id:tls_api.id) {
     client_initial_scil := scid_size_pos(false);
-    var ikm := cid_to_bytes(nonce,dcid_size_cl(retry_response(the_cid))); 
+    var ikm := cid_to_bytes(nonce,dcid_size_cl(retry_response(the_cid)));
     call show_set_initial_keys(ikm, id, nonce);
     # call show_version(pversion);
     var salt : stream_data := stream_data.empty;
@@ -573,8 +575,8 @@ after tls_client_initial_request(src:ip.endpoint,dst:ip.endpoint,nonce:cid, pver
 #
 
 # This event corresponds to the server responding to client
-# creating a new connection. We set up the initial keys based on 
-# the destination cid, which is used as initial key material. 
+# creating a new connection. We set up the initial keys based on
+# the destination cid, which is used as initial key material.
 # Note, the "salt" is specified in the QUIC-TLS document.
 #
 # TODO: this assumes the cid length is 8 bytes. Also, the ikm and salt
@@ -582,7 +584,7 @@ after tls_client_initial_request(src:ip.endpoint,dst:ip.endpoint,nonce:cid, pver
 # TLS here in the shim.
 
 after tls_client_initial_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_data) {
-    
+
     if nclients > 1 {
         # var cdx := clients.clients.begin;
         # while cdx < clients.clients.end {
@@ -603,7 +605,7 @@ after tls_client_initial_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_d
     }
 
     # call show_kk;
-    
+
 	var version := bytes_to_version(spkt.segment(1,5));
     var lens := spkt.value(5);
     var dcil : stream_pos := bfe[0][7](spkt.value(5));
@@ -617,7 +619,7 @@ after tls_client_initial_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_d
     var skm := cid_to_bytes(0,1); # scid
     if(~scil = 0) {
         client_initial_scil := scil;
-		client_non_zero_scil := true;	
+		client_non_zero_scil := true;
 	    skm := spkt.segment(6+dcil+1,6+dcil+1+scil); # scid
     };
     var scid : cid := bytes_to_cid(skm);
@@ -676,28 +678,28 @@ after tls_client_initial_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_d
         var extns := tls_extensions.empty;
         extns := extns.append(make_transport_parameters);
         if zero_rtt_client_test {
-            call tls_api.upper.create_0rtt_client(0,true,extns);  
+            call tls_api.upper.create_0rtt_client(0,true,extns);
         } else {
-            call tls_api.upper.create(0,true,extns);  
+            call tls_api.upper.create(0,true,extns);
         }
         # 'true' means this instance of tls is a server
         tp_client_set := true;
-	}; 
+	};
 
     client_initial_version := version;
 
     if client_initial_version ~= initial_version & client_initial_version ~= 0xfaceb002 { #initial_version todo
         negocation_of_version(src) := true;
-    } 
-    else if (~initial_keys_set(dcid) & retry_client_test -> retry_sent(dcid)) | negocation_of_version(src) { 
+    }
+    else if (~initial_keys_set(dcid) & retry_client_test -> retry_sent(dcid)) | negocation_of_version(src) {
         call export_length_cid_extension(dcil,scil);
         negocation_of_version(src) := false;
 
         var salt : stream_data := stream_data.empty;
-        
+
         #0xc3 ee f7 12 c7 2e bb 5a 11 a7 d2 43 2b b4 63 65 be f9 f5 02 QUIC-27
-	    if client_initial_version = 0xfaceb002  
-         | client_initial_version = 0xff00001b 
+	    if client_initial_version = 0xfaceb002
+         | client_initial_version = 0xff00001b
          | client_initial_version = 0xff00001c {
             salt := salt.append(0xc3);
             salt := salt.append(0xee);
@@ -768,7 +770,7 @@ after tls_client_initial_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_d
 
         call show_set_initial_keys(ikm, 0,dcid);
         call tls_api.upper.set_initial_keys(0,salt,ikm);
-        
+
         initial_keys_set(dcid) := true;
     }
 }
@@ -902,7 +904,7 @@ after tls_client_0rtt_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_data
         call client.set_ep(src);
         #}
     }
-    
+
 	var ver := bytes_to_version(spkt.segment(1,5));
     var lens := spkt.value(5);
     var dcil : stream_pos := bfe[0][7](spkt.value(5));
@@ -915,7 +917,7 @@ after tls_client_0rtt_response(src:ip.endpoint,dst:ip.endpoint,spkt: stream_data
     var skm := cid_to_bytes(0,1); # scid
     if(~scil = 0) {
         client_initial_scil := scil;
-		client_non_zero_scil := true;	
+		client_non_zero_scil := true;
 	    skm := spkt.segment(6+dcil+1,6+dcil+1+scil); # scid
     };
 
@@ -956,11 +958,11 @@ action packet_encryption_level(h:net_prot.header_info_quic) returns (e:quic_pack
     # if zero_rtt_allowed {
         #var scid := packet_scid(h);
         e := quic_packet_type.zero_rtt if ~h.hdr_long # & ~established_1rtt_keys(scid)
-            else (quic_packet_type.initial if h.hdr_type = 0x7f 
+            else (quic_packet_type.initial if h.hdr_type = 0x7f
                   else quic_packet_type.handshake);
     # } else {
         # e := quic_packet_type.one_rtt if ~h.hdr_long
-        #     else (quic_packet_type.initial if h.hdr_type = 0x7f 
+        #     else (quic_packet_type.initial if h.hdr_type = 0x7f
         #           else quic_packet_type.handshake);
     # }
 }
@@ -1019,9 +1021,9 @@ action is_random_padding_packet(spkt:stream_data) returns (is_padding:bool) = {
     var h := net_prot.get_header_info(spkt,true);
     var e := packet_encryption_level_up(h);
     if last_packet_type(h.scid) = quic_packet_type.initial & last_packet_length(h.scid) < 1200 { # Hack
-	    is_padding := true;	
+	    is_padding := true;
     } else {
-	    is_padding := false;	
+	    is_padding := false;
     };
 }
 
@@ -1048,9 +1050,10 @@ instance quic_0rtt_packet_serdes : serdes(packet.quic_packet_0rtt,stream_data,qu
 
 action cid_to_bytes(c:cid,len:cid_length) returns(res:stream_data) = {
     <<<
+    std::vector<unsigned char> cid_bytes = quic_cid_to_bytes(c.val, len);
     res.resize(len);
     for (unsigned i = 0; i < len; i++) {
-        res[len-i-1] = 0xff & (c.val >> (i * 8));
+        res[i] = cid_bytes[i];
     }
     >>>
 }
@@ -1086,17 +1089,17 @@ action streampos_to_seqnum(c:stream_pos) returns(res:pkt_num) = {
 action dcid_size_cl(cond:bool) returns(res:cid_length) = {
     <<<
     res = 0;
-    if(const char* env_p2 = std::getenv("TEST_TYPE")) { 
+    if(const char* env_p2 = std::getenv("TEST_TYPE")) {
       if(strcmp(env_p2, "client") == 0 || strcmp(env_p2, "attacker_client") == 0 || cond) {
          if(const char* env_p3 = std::getenv("TEST_DCIL")) {
             std::cerr << "TEST_DCIL " << env_p3 << "\n";
 	        res = atoi(env_p3);
-         } 
-         else 
+         }
+         else
 	        res = 8;
-      } else 
+      } else
 	  res = 8;
-    } else 
+    } else
       res = 8;
     std::cerr <<  "dcid_size_cl size: " <<  res << "\n";
     >>>
@@ -1105,16 +1108,16 @@ action dcid_size_cl(cond:bool) returns(res:cid_length) = {
 action scid_size_pos(cond:bool) returns(res:stream_pos) = {
     <<<
     res = 0;
-    if(const char* env_p2 = std::getenv("TEST_TYPE")) { 
+    if(const char* env_p2 = std::getenv("TEST_TYPE")) {
       if(strcmp(env_p2, "server") == 0 || strcmp(env_p2, "attacker_server") == 0 || cond) {
          if(const char* env_p3 = std::getenv("TEST_SCIL")) {
             std::cerr << "TEST_SCIL " << env_p3 << "\n";
 	        res = atoi(env_p3);
-         } else 
+         } else
 	   res = 8;
-      } else 
+      } else
 	  res = 8;
-    } else 
+    } else
       res = 8;
     std::cerr <<  "scid_size_pos size: " <<  res << "\n";
     >>>
@@ -1123,16 +1126,16 @@ action scid_size_pos(cond:bool) returns(res:stream_pos) = {
 action dcid_size_pos(cond:bool) returns(res:stream_pos) = {
     <<<
     res = 0;
-    if(const char* env_p2 = std::getenv("TEST_TYPE")) { 
+    if(const char* env_p2 = std::getenv("TEST_TYPE")) {
       if(strcmp(env_p2, "server") == 0 || strcmp(env_p2, "attacker_server") == 0 || cond) {
          if(const char* env_p3 = std::getenv("TEST_DCIL")) {
             std::cerr << "TEST_DCIL " << env_p3 << "\n";
 	        res = atoi(env_p3);
-         } else 
+         } else
 	   res = 8;
-      } else 
+      } else
 	  res = 8;
-    } else 
+    } else
       res = 8;
     std::cerr <<  "dcid_size_pos size: " <<  res << "\n";
     >>>
@@ -1148,9 +1151,7 @@ action lo_byte_pos(x:stream_pos) returns (res:byte) = {
 
 action bytes_to_cid(bytes:stream_data) returns (val:cid) = {
     <<<
-    val.val = 0;
-    for (unsigned i = 0; i < bytes.size(); i++)
-        val.val = (val.val << 8) + bytes[i];
+    val.val = quic_cid_from_bytes(bytes);
     >>>
 }
 
@@ -1181,17 +1182,17 @@ action export_length_cid_extension(dcil:stream_pos,scil:stream_pos) = {
     std::cerr <<  "export_length_cid_extension"  << "\n";
 	char str_d[20];
 	sprintf(str_d,"%llu",dcil);
-	if(setenv("TEST_DCIL",str_d,true) != 0) 
+	if(setenv("TEST_DCIL",str_d,true) != 0)
 		fprintf(stderr, "setenv failed\n");
 
 	char str[20];
 	sprintf(str,"%llu",scil);
-	if(setenv("TEST_SCIL",str,true) != 0) 
+	if(setenv("TEST_SCIL",str,true) != 0)
 		fprintf(stderr, "setenv failed\n");
 
     char str_p[20];
 	sprintf(str_p,"%llu",scil);
-	if(setenv("TEST_PCIL",str_p,true) != 0) 
+	if(setenv("TEST_PCIL",str_p,true) != 0)
 		fprintf(stderr, "setenv failed\n");
     >>>
 }

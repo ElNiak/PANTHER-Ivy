@@ -1,0 +1,173 @@
+#lang ivy1.7
+
+# Stateless reset
+# ---------------
+#
+# A tested program that no longer knows a connection, after a crash for example,
+# can answer a packet with a stateless reset [rfc9000:10.3]:
+#
+#     To support this process, an endpoint issues a stateless reset token,
+#     which is a 16-byte value that is hard to guess.  If the peer
+#     subsequently receives a Stateless Reset, which is a UDP datagram that
+#     ends in that stateless reset token, the peer will immediately end the
+#     connection.
+#
+# The tester cannot decrypt a reset, so it gets one as an undecryptable packet.
+# Nothing that comes after it can be tested, so the run ends as inconclusive.
+#
+# The attack models have a copy of this file. The two copies are the same.
+#
+# Which packet is a reset [rfc9000:10.3.1]:
+#
+#     An endpoint MUST NOT check for any stateless reset tokens associated
+#     with connection IDs it has not used or for connection IDs that have
+#     been retired.
+#
+# - The token belongs to an identifier that the tester has sent a packet to [1].
+# - The tester has not retired that identifier [2].
+# - The packet is long enough to hold a reset [3].
+#
+# The standard also ties a token to the remote address. The address is not compared
+# here: only the tested program knows its tokens, so a packet that ends in one
+# comes from it.
+#
+# A reset changes nothing when the connection has ended before:
+#
+# - One of the two sides has closed the connection [4].
+# - The test lets the connection expire on purpose. Such a test sets
+#   `silent_close_expected` [5].
+#
+# The tester issues tokens too, in its own NEW_CONNECTION_ID frames. Each frame that
+# it makes with `frame.new_connection_id.handle` gets a new one [6]. The attack
+# models can also make one with `handle_maliciously`: nothing is required of those.
+
+object stateless_reset = {
+
+    # The tokens that the tested program has issued, each with its identifier
+    # and with the first identifier of the connection it belongs to.
+    relation token_known(T:reset_token)
+    function token_cid(T:reset_token) : cid
+    function token_aid(T:reset_token) : cid
+
+    # The tokens of the tester's own frames.
+    relation token_sent(T:reset_token)
+
+    relation cid_used(C:cid)
+    relation cid_retired(C:cid)
+
+    # True in a test that waits until the connection has expired. The tested
+    # program then forgets the connection without a word, as it should, and may
+    # answer a later packet with a reset.
+    relation silent_close_expected
+
+    after init {
+        token_known(T) := false;
+        token_sent(T) := false;
+        cid_used(C) := false;
+        cid_retired(C) := false;
+        silent_close_expected := false;
+    }
+
+    action remember(t:reset_token,c:cid,aid:cid) = {
+        token_known(t) := true;
+        token_cid(t) := c;
+        token_aid(t) := aid;
+    }
+
+    # A server can issue a token for the identifier that it chose in the
+    # handshake. The token in a preferred address is not kept: the tester sends
+    # nothing to that identifier.
+
+    after handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:cid,tps:quic_transport_parameters,is_client_hello:bool) {
+        if ~is_client_hello & stateless_reset_token.is_set(trans_params(scid)) {
+            call remember(stateless_reset_token.value(trans_params(scid)).data_8,scid,scid);
+        }
+    }
+
+    after frame.new_connection_id.handle(f:frame.new_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num) {
+        if ~_generating {
+            call remember(f.token,f.scid,scid);
+        } else {
+            token_sent(f.token) := true;
+        }
+    }
+
+    # [6] For the tester's own frames only [rfc9000:10.3.2]: "The same stateless
+    # reset token MUST NOT be used for multiple connection IDs.  Endpoints are not
+    # required to compare new values against all previous values, but a duplicate
+    # value MAY be treated as a connection error of type PROTOCOL_VIOLATION."
+    #
+    # Without this the solver takes one of the same two values each time. A test can
+    # still put a token of its own into the frame: its `before` runs after this one.
+
+    before frame.new_connection_id.handle(f:frame.new_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num) {
+        if _generating {
+            require ~token_sent(f.token) & ~token_known(f.token);             # [6]
+        }
+    }
+
+    # The identifier of the handshake has sequence number 0, and `seqnum_to_cid`
+    # does not have it.
+
+    after frame.retire_connection_id.handle(f:frame.retire_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num) {
+        if _generating {
+            if f.seq_num = 0 {
+                cid_retired(dcid) := true;
+            } else {
+                cid_retired(seqnum_to_cid(dcid,f.seq_num)) := true;
+            }
+        }
+    }
+
+    # The parameters have the names that `packet_event` gives them: the type of
+    # `pkt` has another name in the attack models.
+
+    after packet_event {
+        if _generating {
+            cid_used(pkt.dst_cid) := true;
+        }
+    }
+
+    # The last 16 bytes of a packet. The packet must have as many.
+
+    action last_token(pkt:stream_data) returns (t:reset_token) = {
+        <<<
+            uint128_t number = 0;
+            for (size_t i = pkt.size() - 16; i < pkt.size(); i++)
+                number = (number << 8) | (pkt[i] & 0xff);
+            t.val = (int128_t)number;
+        >>>
+    }
+
+    action stop_as_inconclusive = {
+        <<<
+            __ivy_out << "test_inconclusive(the tested program reset the connection "
+                      << "with a stateless reset, and the test cannot go on)" << std::endl;
+            exit(0);
+        >>>
+    }
+
+    # [3] The shortest reset has 21 bytes [rfc9000:10.3]: "To give an example,
+    # with the set of AEAD functions defined in [QUIC-TLS], short header packets
+    # that are smaller than 21 bytes are never valid."
+    #
+    # A packet with a long header can be a reset too [rfc9000:10.3]: "However,
+    # endpoints MUST treat any packet ending in a valid stateless reset token as
+    # a Stateless Reset, as other QUIC versions might allow the use of a long
+    # header." That covers the long packets that reach decryption. One that looks
+    # like a version negotiation or a Retry packet does not, and of a datagram that
+    # is cut into several packets each packet is compared, not the whole.
+
+    after undecryptable_packet_event(host:endpoint_id,src:ip.endpoint,dst:ip.endpoint,pkt:stream_data) {
+        if pkt.end >= 21 & ~silent_close_expected {                      # [3] [5]
+            var t := last_token(pkt);
+            if token_known(t)
+               & cid_used(token_cid(t))                                  # [1]
+               & ~cid_retired(token_cid(t))                              # [2]
+               & ~conn_closed(token_aid(t))                              # [4]
+               & ~conn_closed(connected_to(token_aid(t))) {              # [4]
+                call stop_as_inconclusive;
+            }
+        }
+    }
+}

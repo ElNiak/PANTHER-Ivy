@@ -1,0 +1,122 @@
+#lang ivy1.7
+
+# BGP FSM Event Compliance Test [rfc4271:8.1] [rfc4271:8.2.2]
+#
+# Exercises the FSM events added alongside the Connect/Active states:
+#   Event 2  ManualStop                [rfc4271:8.1.2]
+#   Event 9  ConnectRetryTimer_Expires [rfc4271:8.1.3]
+#
+# Sequence:
+#   1. Establish a session (OPEN + KEEPALIVE) [rfc4271:8.2.2]
+#   2. Issue ManualStop once the session is up, exercising the FSM's teardown
+#
+# The oracle asserts only the two latched IUT-observable facts; see the note
+# below _finalize for the three assertions that were considered and rejected.
+#
+# Event 18 (TcpConnectionFails) is deliberately NOT exported here. Its model
+# precondition is conn_state = open_sent, a window that closes as soon as the
+# IUT's OPEN arrives, and firing it drives the leg to Active so the session can
+# never come up. Exporting it would make this spec satisfiable only on runs where
+# the solver happens to skip establishment. Active therefore remains unexercised
+# on the wire; it needs a dedicated spec that asserts the Active path instead of
+# establishment. Tracked in handoff-2026-08-27-bgp-unblocking.
+#
+# Connection mode: accept (Ivy initiates TCP, waits for the IUT's OPEN).
+
+include order
+include file
+include bgp_shim
+include ivy_bgp_speaker_behavior
+
+relation session_up  # IUT KEEPALIVE observed, so its FSM reached Established
+
+after init {
+    getsock(bgp_impl_instance.ep.addr) := net.connect_accept(endpoint_id.ivy_speaker, endpoint_id.impl_speaker, bgp_impl_instance.ep.addr);
+    pend(bgp_impl_instance.ep.addr) := true;
+    session_up := false;
+    # Both are consequences of this test's own actions rather than IUT
+    # deviations: Cease is what a compliant peer sends when we stop, and the
+    # hold timer can expire while the solver is choosing its next action.
+    acceptable_error(bgp_error_code.cease_error) := true;      # [rfc4271:6.7]
+    acceptable_error(bgp_error_code.hold_timer_expire) := true; # [rfc4271:6.5]
+}
+
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns (ManualStop included) clear it, so
+# an OPEN after a reconnect stays allowed.
+before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
+    if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
+    }
+}
+
+before bgp_keepalive_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_keepalive_message){
+    if _generating {
+    }
+}
+
+# A KEEPALIVE from the IUT means its FSM reached Established [rfc4271:8.2.2:openconfirm]
+after bgp_keepalive_message_event {
+    if ~_generating {
+        session_up := true;
+    }
+}
+
+# [rfc4271:8.1.2] Gate ManualStop on the session actually being up. Without this
+# the solver picks the cheapest satisfying action at step 0, stops immediately,
+# and nothing downstream is exercised -- the same failure the KEEPALIVE phase
+# gate at bgp_speaker_test_update.ivy:55 works around.
+before manual_stop(src:bgp_id) {
+    if _generating {
+        require session_up;
+        require src = bgp_ivy_instance_b.bgpid;
+    }
+}
+
+# [rfc4271:8.1.3] Event 9 is free to fire: connect_retry_timer_running is true
+# from init, so this does not gate on a receive-set flag.
+before connect_retry_timer_expired(src:bgp_id) {
+    if _generating {
+        require src = bgp_ivy_instance_b.bgpid;
+    }
+}
+
+export bgp_open_message_event
+export bgp_keepalive_message_event
+export manual_stop
+export connect_retry_timer_expired
+
+export action _finalize = {
+    # The IUT sent its OPEN [rfc4271:4.2] and then a KEEPALIVE, so its FSM
+    # reached Established [rfc4271:8.2.2:openconfirm]. Both are latched facts:
+    # once observed they cannot be undone, so a later teardown cannot mask a
+    # session that never came up, and neither is satisfiable at step 0 now that
+    # the FSM is seeded in Connect.
+    require open_message_recv(bgp_impl_instance.bgpid);
+    require session_up;
+}
+
+# Three assertions were considered for this block and deliberately left out.
+#
+# `~received_unexpected_notification` was a TAUTOLOGY, and the relation was
+# deleted on 2026-10-05: it was declared in bgp_notification_message.ivy and
+# initialised false, and nothing in the tree ever set it true, so the seven
+# specs that asserted it gained nothing. The check it looked like it made is the
+# receive-side `require acceptable_error(...)` at bgp_notification_message.ivy:146,
+# which fails at receive rather than at finalize.
+#
+# ManualStop's §8.1.2 postconditions -- conn_state Idle and ConnectRetryCounter
+# zero -- are model-side: they assert this model's own assignments, not IUT
+# behaviour. Worse, asserting them at finalize would fail on a CONFORMING peer.
+# A peer whose session was torn down may legitimately re-initiate TCP, which
+# moves conn_state off Idle; and a conforming peer answers a teardown with a
+# Cease NOTIFICATION [rfc4271:6.8], which this model counts on both sides, so
+# the counter leaves zero. That is the same defect shape as the empty
+# acceptable_error whitelist bgp_speaker_test_collision.ivy had until it
+# whitelisted the collision Cease on 2026-10-05. A real oracle
+# for ManualStop is whether the IUT observed the teardown on the wire, which
+# belongs to pcap analysis, not to _finalize.

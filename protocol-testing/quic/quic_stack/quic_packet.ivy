@@ -555,11 +555,11 @@ around packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
     #     }
     # };
     last_pkt_num(scid,pkt.ptype) := pkt.seq_num;
-    require ~sent_pkt(scid,pkt.ptype,pkt.seq_num);  # [4]
+    require ~sent_pkt(scid,pkt.ptype,pkt.seq_num);  # [4, rfc9000:12.3:no_packet_number_reuse]
     sent_pkt(scid,pkt.ptype,pkt.seq_num) := true;  # [1]
 
     # The payload may not be empty
-    require num_queued_frames(scid) > 0; # [7]
+    require num_queued_frames(scid) > 0; # [7, rfc9000:12.4:payload_has_frame]
 
 
     # The payload must exactly match the queued frames.
@@ -626,11 +626,11 @@ around packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
 
     # TODO: the following should not be here
@@ -711,7 +711,11 @@ around packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
         first_initial_send := true;
         initial_scid := scid;
         initial_dcid := dcid;
-        queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        # Only the tester's own Initial, before the early data, moves the level. A frame
+        # that a peer's Initial moved would be stuck: packet_event refuses zero_rtt.
+        if _generating & ~zero_rtt_sent {
+            queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        }
     } else {
         first_initial_send := false;
     };
@@ -875,11 +879,11 @@ around send_ack_eliciting_handshake_packet(src:ip.endpoint,dst:ip.endpoint,pkt:q
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     # if is
 
@@ -953,7 +957,11 @@ around send_ack_eliciting_handshake_packet(src:ip.endpoint,dst:ip.endpoint,pkt:q
         first_initial_send := true;
         initial_scid := scid;
         initial_dcid := dcid;
-        queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        # Only the tester's own Initial, before the early data, moves the level. A frame
+        # that a peer's Initial moved would be stuck: packet_event refuses zero_rtt.
+        if _generating & ~zero_rtt_sent {
+            queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        }
     } else {
         first_initial_send := false;
     };
@@ -1115,11 +1123,11 @@ around send_ack_eliciting_application_packet(src:ip.endpoint,dst:ip.endpoint,pkt
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     # if is
 
@@ -1196,7 +1204,11 @@ around send_ack_eliciting_application_packet(src:ip.endpoint,dst:ip.endpoint,pkt
         first_initial_send := true;
         initial_scid := scid;
         initial_dcid := dcid;
-        queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        # Only the tester's own Initial, before the early data, moves the level. A frame
+        # that a peer's Initial moved would be stuck: packet_event refuses zero_rtt.
+        if _generating & ~zero_rtt_sent {
+            queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        }
     } else {
         first_initial_send := false;
     };
@@ -1361,11 +1373,11 @@ around send_ack_eliciting_initial_packet(src:ip.endpoint,dst:ip.endpoint,pkt:qui
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     # if is
 
@@ -1439,7 +1451,11 @@ around send_ack_eliciting_initial_packet(src:ip.endpoint,dst:ip.endpoint,pkt:qui
         first_initial_send := true;
         initial_scid := scid;
         initial_dcid := dcid;
-        queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        # Only the tester's own Initial, before the early data, moves the level. A frame
+        # that a peer's Initial moved would be stuck: packet_event refuses zero_rtt.
+        if _generating & ~zero_rtt_sent {
+            queued_level(the_cid) := quic_packet_type.zero_rtt; # todo multiple client
+        }
     } else {
         first_initial_send := false;
     };
@@ -1569,14 +1585,14 @@ action handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:c
     if ~ _generating  {
         # for tests where we check that the implementation behave well if not present
         if client_non_zero_scil & ~(scid = 1) & (client_initial_version = 0x00000001 | client_initial_version = 0x00000001){ # TODO
-            require initial_source_connection_id.is_set(trans_params(scid));  # [5]
+            require initial_source_connection_id.is_set(trans_params(scid));  # [5, rfc9000:7.3:includes_initial_scid]
         };
     };
     if is_client_hello {
-        require ~stateless_reset_token.is_set(trans_params(scid));  # [4]
+        require ~stateless_reset_token.is_set(trans_params(scid));  # [4, rfc9000:18.2:client_no_stateless_reset_token]
     } else {
         if ~ _generating & ~(scid = 1) {  # TODO
-            require original_destination_connection_id.is_set(trans_params(scid));  # [6]
+            require original_destination_connection_id.is_set(trans_params(scid));  # [6, rfc9000:7.3:server_includes_odcid]
         };
     };
 
@@ -1591,15 +1607,19 @@ action handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:c
     }
 
     if ack_delay_exponent.is_set(trans_params(scid)) {
-        require ack_delay_exponent.value(trans_params(scid)).exponent_8 <= 20;
-        ack_delay_exponent_tp := ack_delay_exponent.value(trans_params(scid)).exponent_8;
-        call show_ack_delay_exponent(ack_delay_exponent_tp);
+        var exponent := ack_delay_exponent.value(trans_params(scid)).exponent_8;
+        require ack_delay_exponent_allowed(scid,exponent);
+        # An invalid one decodes nothing
+        if exponent <= 20 {
+            ack_delay_exponent_tp := exponent;
+            call show_ack_delay_exponent(ack_delay_exponent_tp);
+        }
     }
 
     # [7]
     if min_ack_delay.is_set(trans_params(scid)) & max_ack_delay.is_set(trans_params(scid)) {
         var min_ack_milli := min_ack_delay.value(trans_params(scid)).exponent_8; #  * 1000;
-        require  min_ack_milli < milliseconds_to_microseconds(max_ack_delay.value(trans_params(scid)).exponent_8);  # [1]
+        require  min_ack_milli < milliseconds_to_microseconds(max_ack_delay.value(trans_params(scid)).exponent_8);  # [7]
     };
 
     # Chris
@@ -1630,50 +1650,74 @@ action handle_client_transport_parameters(src:ip.endpoint,dst:ip.endpoint,scid:c
     # var initial_max_stream_data_bidi_local_server_0rtt : stream_pos_32;
     # var initial_max_stream_id_bidi_server_0rtt : stream_pos_32;
     # var active_connection_id_limit_server_0rtt : stream_pos_32;
-    # [6-0rtt]
 
-    if zero_rtt_server_test & ~is_client_hello {
-        if initial_max_stream_data_uni.is_set(trans_params(scid)) {
-            require initial_max_stream_data_uni.value(trans_params(scid)).stream_pos_32 >= initial_max_stream_data_uni_server_0rtt; # todo generalize
-        };
-        if initial_max_stream_data_bidi_remote.is_set(trans_params(scid)) {
-            require initial_max_stream_data_bidi_remote.value(trans_params(scid)).stream_pos_32 >= initial_max_stream_data_bidi_remote_server_0rtt; # todo generalize
-        };
-        if initial_max_data.is_set(trans_params(scid)) {
-            require initial_max_data.value(trans_params(scid)).stream_pos_32 >= initial_max_data_server_0rtt; # todo generalize
-        };
-        if initial_max_stream_data_bidi_local.is_set(trans_params(scid)) {
-            require initial_max_stream_data_bidi_local.value(trans_params(scid)).stream_pos_32 >= initial_max_stream_data_bidi_local_server_0rtt; # todo generalize
-        };
-        if initial_max_stream_id_bidi.is_set(trans_params(scid)) {
-            require initial_max_stream_id_bidi.value(trans_params(scid)).stream_id_16 >= initial_max_stream_id_bidi_server_0rtt; # todo generalize
-        };
-        if active_connection_id_limit.is_set(trans_params(scid)) {
-            require active_connection_id_limit.value(trans_params(scid)).stream_pos_32 >= active_connection_id_limit_server_0rtt; # todo generalize
-        };
+    # The seven limits that a client remembers for early data [rfc9000:7.4.1], as
+    # the server states them now. One that it leaves out has its default:
+    # "Transport parameters have a default value of 0 if the transport parameter
+    # is absent, unless otherwise stated", and for active_connection_id_limit "If
+    # this transport parameter is absent, a default of 2 is assumed."
+    # [rfc9000:18.2]
+    var now_max_stream_data_uni := initial_max_stream_data_uni.value(trans_params(scid)).stream_pos_32 if initial_max_stream_data_uni.is_set(trans_params(scid)) else 0;
+    var now_max_stream_data_bidi_remote := initial_max_stream_data_bidi_remote.value(trans_params(scid)).stream_pos_32 if initial_max_stream_data_bidi_remote.is_set(trans_params(scid)) else 0;
+    var now_max_data := initial_max_data.value(trans_params(scid)).stream_pos_32 if initial_max_data.is_set(trans_params(scid)) else 0;
+    var now_max_stream_data_bidi_local := initial_max_stream_data_bidi_local.value(trans_params(scid)).stream_pos_32 if initial_max_stream_data_bidi_local.is_set(trans_params(scid)) else 0;
+    var now_max_stream_id_bidi := initial_max_stream_id_bidi.value(trans_params(scid)).stream_id_16 if initial_max_stream_id_bidi.is_set(trans_params(scid)) else 0;
+    var now_max_stream_id_uni := initial_max_stream_id_uni.value(trans_params(scid)).stream_id_16 if initial_max_stream_id_uni.is_set(trans_params(scid)) else 0;
+    var now_connection_id_limit := active_connection_id_limit.value(trans_params(scid)).stream_pos_32 if active_connection_id_limit.is_set(trans_params(scid)) else 2;
+
+    # [6-0rtt]
+    # Only a server that accepts the early data is bound by the limits that the
+    # client remembers [rfc9000:7.4.1]: "If 0-RTT data is accepted by the server,
+    # the server MUST NOT reduce any limits or alter any values that might be
+    # violated by the client with its 0-RTT data."
+
+    if zero_rtt_server_test & ~early_data_refused & ~is_client_hello {
+        # "In particular, a server that accepts 0-RTT data MUST NOT set values for
+        # the following parameters (Section 18.2) that are smaller than the
+        # remembered values of the parameters." [rfc9000:7.4.1] So a limit left out
+        # is lowered when its default is below the remembered value. No sentence
+        # says that outright: it follows from this one and the defaults above.
+        require now_max_stream_data_uni >= initial_max_stream_data_uni_server_0rtt;
+        require now_max_stream_data_bidi_remote >= initial_max_stream_data_bidi_remote_server_0rtt;
+        require now_max_data >= initial_max_data_server_0rtt;
+        require now_max_stream_data_bidi_local >= initial_max_stream_data_bidi_local_server_0rtt;
+        require now_max_stream_id_bidi >= initial_max_stream_id_bidi_server_0rtt;
+        require now_max_stream_id_uni >= initial_max_stream_id_uni_server_0rtt;
+        require now_connection_id_limit >= active_connection_id_limit_server_0rtt;
     };
 
     # save server TPs
     if ~is_client_hello {
-        if initial_max_stream_data_uni.is_set(trans_params(scid)) {
-            call tls_api.upper.save_initial_max_stream_data_uni(initial_max_stream_data_uni.value(trans_params(scid)).stream_pos_32);
-        };
-        if initial_max_stream_data_bidi_remote.is_set(trans_params(scid)) {
-            call tls_api.upper.save_initial_max_stream_data_bidi_remote(initial_max_stream_data_bidi_remote.value(trans_params(scid)).stream_pos_32);
-        };
-        if initial_max_data.is_set(trans_params(scid)) {
-            call tls_api.upper.save_initial_max_data(initial_max_data.value(trans_params(scid)).stream_pos_32);
-        };
-        if initial_max_stream_data_bidi_local.is_set(trans_params(scid)) {
-            call tls_api.upper.save_initial_max_stream_data_bidi_local(initial_max_stream_data_bidi_local.value(trans_params(scid)).stream_pos_32);
-        };
-        if initial_max_stream_id_bidi.is_set(trans_params(scid)) {
-            call tls_api.upper.save_initial_max_stream_id_bidi(initial_max_stream_id_bidi.value(trans_params(scid)).stream_id_16);
-        };
-        if active_connection_id_limit.is_set(trans_params(scid)) {
-            call tls_api.upper.save_active_connection_id_limit(active_connection_id_limit.value(trans_params(scid)).stream_pos_32);
-        };
+        call tls_api.upper.save_initial_max_stream_data_uni(now_max_stream_data_uni);
+        call tls_api.upper.save_initial_max_stream_data_bidi_remote(now_max_stream_data_bidi_remote);
+        call tls_api.upper.save_initial_max_data(now_max_data);
+        call tls_api.upper.save_initial_max_stream_data_bidi_local(now_max_stream_data_bidi_local);
+        call tls_api.upper.save_initial_max_stream_id_bidi(now_max_stream_id_bidi);
+        call tls_api.upper.save_initial_max_stream_id_uni(now_max_stream_id_uni);
+        call tls_api.upper.save_active_connection_id_limit(now_connection_id_limit);
     }
+
+    # The peer may allow more streams than a `stream_id` counts, up to 2^60
+    # [rfc9000:4.6]. A larger number is kept whole up to this point, but not above
+    # 4294967295: the parameter's reader stops there, see quic_stream_limit in
+    # quic_ser_deser.h. The solver, which picks the tester's streams, gets the last
+    # 16 bits: 65536 would be 0, and no stream open. The tester keeps 65535 instead,
+    # more than it can ever open. What is compared and saved above is the peer's own
+    # number, or 4294967295 for every larger one: a server that lowers its limit and
+    # stays at or above that number is not seen.
+    if now_max_stream_id_bidi > 0xffff {
+        initial_max_stream_id_bidi.value(trans_params(scid)).stream_id_16 := 0xffff;
+    };
+    if now_max_stream_id_uni > 0xffff {
+        initial_max_stream_id_uni.value(trans_params(scid)).stream_id_16 := 0xffff;
+    };
+}
+
+# "Values above 20 are invalid." [rfc9000:18.2] A test that sends one on purpose extends
+# this for its own side.
+
+action ack_delay_exponent_allowed(scid:cid,exponent:microseconds) returns (ok:bool) = {
+    ok := exponent <= 20
 }
 
 import action show_enc_level(e:quic_packet_type)

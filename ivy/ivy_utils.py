@@ -555,6 +555,46 @@ def p_error(token):
     else:
         report_error(ParseError(None,None,'unexpected end of input'));
 
+def build_parser(module, base, start=None):
+    # Builds and returns the PLY parser of the grammar defined in `module`,
+    # named `base` plus a digest of the grammar.
+    #
+    # Each grammar gets a parser table of its own. The name carries a digest of
+    # the signature PLY computes for the grammar, so a language version whose
+    # grammar differs reads and writes its own table and never rewrites the
+    # table that processes at another version are reading.
+    #
+    # PLY writes a table by opening its file for writing, which leaves it empty and
+    # then partial while other processes may be importing it. So PLY writes into a
+    # scratch directory beside the table and the finished file is renamed into
+    # place: a reader sees a whole table or none.
+    import hashlib
+    import shutil
+    import tempfile
+    import ply.yacc as yacc
+    tabdir = os.path.dirname(os.path.abspath(module.__file__))
+    grammar = dict((name, getattr(module, name)) for name in dir(module))
+    if start is not None:
+        grammar['start'] = start
+    reflect = yacc.ParserReflect(grammar, log=yacc.NullLogger())
+    reflect.get_all()
+    tabname = base + '_' + hashlib.sha256(reflect.signature().encode('utf-8', 'replace')).hexdigest()[:16]
+    try:
+        scratch = tempfile.mkdtemp(prefix='.parsetab-', dir=tabdir)
+    except OSError:
+        scratch = None  # the package directory is read-only: build in memory
+    try:
+        parser = yacc.yacc(module=module, start=start, tabmodule=tabname, errorlog=yacc.NullLogger(),
+                           outputdir=scratch or tabdir, write_tables=scratch is not None, debug=None)
+        if scratch is not None:
+            fresh = os.path.join(scratch, tabname + '.py')
+            if os.path.exists(fresh):
+                os.replace(fresh, os.path.join(tabdir, tabname + '.py'))
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return parser
+
 # the default language version is the latest
 ivy_latest_language_version = '1.7'
 ivy_language_version = ivy_latest_language_version

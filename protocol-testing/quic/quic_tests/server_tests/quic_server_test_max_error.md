@@ -1,4 +1,8 @@
 
+NOT USABLE YET: what the tester sends is no error, so no peer has to close for it.
+The limit in its MAX_STREAMS frame is at most 0xffffffff, and only a value above
+2^60 is an error [rfc9000:19.11].
+
 ```
 include order
 include quic_infer
@@ -44,11 +48,18 @@ before frame.max_streams.handle(f:frame.max_streams,scid:cid,dcid:cid) {
     }
 }
 
+```
+This test provokes FRAME_ENCODING_ERROR. The text above names another error, but
+the standard says for a MAX_STREAMS frame: "Receipt of a frame that permits opening
+of a stream larger than this limit MUST be treated as a connection error of type
+FRAME_ENCODING_ERROR." [rfc9000:19.11]
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x7) }
+
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_stream_limit_error
     }
 }
 
@@ -100,7 +111,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_stream_limit_error;
+    require ~is_no_error;
 }
 ```

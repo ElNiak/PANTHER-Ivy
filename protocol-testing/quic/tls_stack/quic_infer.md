@@ -35,6 +35,18 @@ TODO: ignore duplicate frames.
     call show_seqnum(sq);
 
 ```
+The peer may send to any ID that it was given in a NEW_CONNECTION_ID frame: "An
+endpoint can change the connection ID it uses for a peer to another available one
+at any time during the connection." [rfc9000:5.1.2] From here on `dcid` is the ID of
+the connection, as in the rules of the packet. An ID that nobody gave, or that the
+peer has retired, stays as it is, and the rules refuse it.
+
+```
+    if cid_mapped(dcid) {
+        dcid := cid_to_aid(dcid);
+    };
+
+```
 On short headers, the scid is not given, so we use the recorded value
 
 ```
@@ -195,8 +207,11 @@ TODO: ignore duplicate frames.
 ```
 If this is an initial client request, we infer the nonce choice
 
+A 0-RTT packet that follows the client's Initial tells nothing new: it goes to
+the same ID, or to the server's, which the client did not choose.
+
 ```
-    if pkt.ptype = quic_packet_type.zero_rtt {  #& ~conn_seen(dcid)
+    if pkt.ptype = quic_packet_type.zero_rtt & ~conn_seen(scid) {  #& ~conn_seen(dcid)
         nonce_cid(scid) := dcid;
     };
 

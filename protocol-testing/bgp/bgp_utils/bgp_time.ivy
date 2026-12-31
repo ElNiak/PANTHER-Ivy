@@ -9,22 +9,47 @@ function hold_time(C:bgp_id) : seconds
 # Keepalive interval = hold_time / 3 [rfc4271:10]
 function keepalive_time(C:bgp_id) : seconds
 
+# [rfc4271:10] The one-third ratio holds at every reachable state, not merely at
+# the moment of negotiation below. Stated as a standing invariant rather than a
+# guard on keepalive_timer_expired: that action is export-only, so a `require`
+# there is never discharged by the verifier and would only filter generation.
+invariant hold_time(C) = 0 | keepalive_time(C) = hold_time(C) / 3
+
 # Timer liveness state
 relation hold_timer_running(C:bgp_id)
 relation keepalive_timer_running(C:bgp_id)
+
+# ConnectRetry session attributes [rfc4271:8.2.1]. RFC 4271 lists eight mandatory
+# per-connection attributes; these are the three the model was missing.
+# These three declarations, together with hold/keepalive above, realize the
+# mandatory session-attribute list. STRUCTURAL witness only: a declaration is not
+# a checkable predicate, so the tag earns coverage credit without adding
+# verification strength. Marked `witness: structural` in rfc4271_requirements.yaml
+# so an audit discounts it.
+function connect_retry_time(C:bgp_id)    : seconds     # [rfc4271:8.2.1] [rfc4271:8.2.1:session_attributes]
+function connect_retry_counter(C:bgp_id) : retry_count # [rfc4271:8.2.1]
+relation connect_retry_timer_running(C:bgp_id)         # [rfc4271:8.2.1]
 
 after init {
     hold_time(C) := 180;
     keepalive_time(C) := 60;
     hold_timer_running(C) := false;
     keepalive_timer_running(C) := false;
+    # STRUCTURAL witness: an assignment, not a checkable predicate. See the note
+    # on the declarations above and `witness: structural` in the manifest.
+    connect_retry_time(C) := 120;    # [rfc4271:10] suggested default [rfc4271:10:connect_retry_time]
+    connect_retry_counter(C) := 0;   # [rfc4271:8.2.1]
+    # Connect is entered at startup, so the timer is live from init. Gating this
+    # on a receive-set flag instead deadlocks generation: the single-threaded
+    # loop never reaches select() until generate() returns.
+    connect_retry_timer_running(C) := true;
 }
 
 # Negotiate hold time and start timers [rfc4271:8.2.2]
 after bgp_open_message_event {
     # Negotiate: receiver uses min of local and received hold time
+    # [rfc4271:4.2:hold_timer_calc]
     if bgp_message.hold_time < hold_time(dst) {
-        require true; # [rfc4271:4.2.2]
         hold_time(dst) := bgp_message.hold_time;
     };
     # Update keepalive to 1/3 of negotiated hold time [rfc4271:10]
@@ -58,13 +83,57 @@ after bgp_update_message_event {
 action hold_timer_expired(src:bgp_id)
 
 before hold_timer_expired {
-    require hold_timer_running(src); # [rfc4271:8.2.2:holdtimer, rfc4271:6.5]
+    require hold_timer_running(src); # [rfc4271:8.2.2:holdtimer]
 }
 
 after hold_timer_expired {
     hold_timer_running(src) := false;
     keepalive_timer_running(src) := false;
     is_errored(src) := true;
+    # [rfc4271:6.5] "If a system does not receive successive KEEPALIVE, UPDATE,
+    # and/or NOTIFICATION messages within the period specified in the Hold Time
+    # field of the OPEN message, then the NOTIFICATION message with the Hold Timer
+    # Expired Error Code is sent and the BGP connection is closed."
+    #
+    # The "connection is closed" half is discharged by the conn_state reset in
+    # bgp_fsm.ivy and the timer stops above. This assignment supplies the other
+    # half. Setting is_errored alone is NOT enough: the generate guard at
+    # bgp_notification_message.ivy requires error_code = queued_error(src), and
+    # without this line queued_error keeps its `not_a_mess` init sentinel -- which
+    # the unconditional six-code require in that same block forbids. The two are
+    # unsatisfiable together, so before this fix the tester could never emit the
+    # NOTIFICATION §6.5 mandates. Mirrors the three message-error paths in
+    # bgp_error_code.ivy, each of which sets is_errored and queued_error together.
+    queued_error(src) := bgp_error_code.hold_timer_expire; # [rfc4271:6.5]
+    # [rfc4271:6.5] defines no subcodes for Hold Timer Expired, so reset the queued
+    # subcode to the same none sentinel `after init` installs -- otherwise a stale
+    # subcode from an earlier message error would be forced onto this NOTIFICATION.
+    # The upcast must go through a scalar local: assigning the child variant
+    # straight into a parent-sorted position makes the C++ backend build a
+    # hash_thunk it cannot convert (see the `after init` note in bgp_error_code.ivy).
+    var hdr : bgp_error_subcode.type_bgp_header_error_subcode;
+    hdr.code := bgp_header_error_subcode.not_a_mess;
+    var none_sub : bgp_error_subcode;
+    none_sub := hdr;
+    queued_suberror(src) := none_sub;
+    # [rfc4271:8.2.2:holdtimer] "sets the ConnectRetryTimer to zero, ... increments
+    # the ConnectRetryCounter, ... changes its state to Idle."
+    connect_retry_timer_running(src) := false;
+    connect_retry_counter(src) := connect_retry_counter(src) + 1;
+}
+
+# ConnectRetryTimer expiry, Event 9 [rfc4271:8.1.3]
+action connect_retry_timer_expired(src:bgp_id)
+
+before connect_retry_timer_expired {
+    require connect_retry_timer_running(src); # [rfc4271:8.1.3]
+}
+
+# [rfc4271:8.2.2:connect] "restarts the ConnectRetryTimer, ... and stays in the
+# Connect state." This event does NOT increment the ConnectRetryCounter -- only
+# the transitions to Idle do.
+after connect_retry_timer_expired {
+    connect_retry_timer_running(src) := true;
 }
 
 # KeepaliveTimer expiry action [rfc4271:8.2.2]
@@ -84,4 +153,11 @@ after bgp_notification_message_event {
     hold_timer_running(dst) := false;
     keepalive_timer_running(src) := false;
     keepalive_timer_running(dst) := false;
+    # [rfc4271:8.2.2] NotifMsg drives both peers to Idle and each increments its
+    # own ConnectRetryCounter; both sides are updated here to match the symmetric
+    # timer stop above and the FSM's two-way conn_state reset.
+    connect_retry_timer_running(src) := false;
+    connect_retry_timer_running(dst) := false;
+    connect_retry_counter(src) := connect_retry_counter(src) + 1;
+    connect_retry_counter(dst) := connect_retry_counter(dst) + 1;
 }

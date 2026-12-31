@@ -232,6 +232,8 @@ class Quantifier(Formula):
         if hasattr(self,'lineno'):
             res.lineno = self.lineno
         return res
+    def __repr__(self):
+        return '(' + ('forall ' if isinstance(self,Forall) else 'exists ') + ','.join(repr(b) for b in self.bounds) + '. ' + repr(self.args[0]) + ')'
 
 class Forall(Quantifier):
     pass
@@ -240,7 +242,8 @@ class Exists(Quantifier):
     pass
 
 class Isa(Formula):
-    pass
+    def __repr__(self):
+        return '(' + repr(self.args[0]) + ' isa ' + repr(self.args[1]) + ')'
 
 class NamedBinder(Formula):
     def __init__(self, name, bounds, body):
@@ -252,6 +255,8 @@ class NamedBinder(Formula):
         if hasattr(self,'lineno'):
             res.lineno = self.lineno
         return res
+    def __repr__(self):
+        return '($' + self.name + ' ' + ','.join(repr(b) for b in self.bounds) + '. ' + repr(self.args[0]) + ')'
 
 class This(AST):
     @property
@@ -262,6 +267,13 @@ class This(AST):
         return 'this'
     def unparse(self):
         return self
+    # prints as the name 'this' prints, bare under str() and quoted under repr(),
+    # so a formula reads as it does inside an object; no __eq__ or __hash__,
+    # because Ivy tells one this from another by identity
+    def __str__(self):
+        return self.rep
+    def __repr__(self):
+        return repr(self.rep)
     pass
 
 class Atom(Formula):
@@ -411,6 +423,8 @@ class Variable(Term):
 class MethodCall(Term):
     def __str__(self):
         return str(self.args[0]) + '.' + str(self.args[1])
+    def __repr__(self):
+        return repr(self.args[0]) + '.' + repr(self.args[1])
 
 class Literal(AST):
     """

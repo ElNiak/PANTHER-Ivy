@@ -1,14 +1,22 @@
 *.pyc
 *~
 .ipynb_checkpoints
+# Vim swap files and RAR archives
+*.sw?
+*.rar
 
 ########################
 # Python Lex Yacc files
 ########################
 *_parsetab.py
+*_parsetab_*.py
 ivy_formulatab.py
+ivy_formulatab_*.py
 ivy_parsetab.py
+ivy_parsetab_*.py
+.parsetab-*/
 ivy_termtab.py
+ivy_termtab_*.py
 .venv
 ########################
 # LATEX temp files
@@ -52,15 +60,15 @@ ivy/include/1.7/forged_*.ivy
 ivy/include/1.7/ping_*.ivy
 ivy/include/1.7/random_value.ivy
 ivy/include/1.7/replayed_*.ivy
-ivy/include/1.7/tls_*.ivy
+ivy/include/1.7/tls_api.ivy
+ivy/include/1.7/tls_deser_ser.ivy
+ivy/include/1.7/tls_protocol.ivy
+ivy/include/1.7/tls_record.ivy
+ivy/include/1.7/tls_test.ivy
 ivy/include/1.7/quic_ser_deser.h
 
-# Generated protocol test data
-protocol-testing/quic/initial_max_data.txt
-protocol-testing/quic/initial_max_stream_*.txt
-protocol-testing/quic/initial_max_stream_id_*.txt
-protocol-testing/quic/last_new_token.txt
-protocol-testing/quic/leaf_cert.pem
+# TLS key logs a QUIC run writes
+protocol-testing/**/last_tls_key*
 
 # Cache directories
 __pycache__/
@@ -82,6 +90,13 @@ ivy/include/1.7/*.md
 ivy/include/picotls/
 ivy/lib/
 
+# Experiment output stays on disk, out of git: the NordSec paper's captures and
+# logs (their published copy lives in this repository's history) and any new
+# packet capture, wherever a run writes it.
+protocol-testing/apt/test/nordsec/
+*.pcap
+*.pcapng
+
 #Ignore vscode AI rules
 .github/instructions/codacy.instructions.md
 # VSCode extension build artifacts (managed by vscode-ivy submodule's own .gitignore)
@@ -92,10 +107,26 @@ ivy/lib/
 .observability/
 .ivy-index/
 .serena/
+**/.claude/agent-memory-local/
 
 # --- dev scaffolding (untracked 2026-07-23, kept on disk) ---
 docs/plans/
 docs/*.md
 .ivy-cache/
-.panther-ivy/
 outputs/
+
+# A home's state directory (`.panther-ivy/` in a protocol directory, in the
+# plugin home or at the root): its four record directories are tracked, so the
+# derivation chain survives a clean and travels with the models; everything
+# else there (the flag, the journal and its archive, lock sidecars, dossier
+# exports) is ignored. Git cannot re-include a path under an excluded
+# directory, so the directory's contents are ignored, not the directory itself.
+# The leading `**/` keeps each line matching at every depth. Temporary files
+# and lock sidecars stay ignored even beside a record.
+**/.panther-ivy/*
+!**/.panther-ivy/determinations/
+!**/.panther-ivy/tickets/
+!**/.panther-ivy/efforts/
+!**/.panther-ivy/preserved/
+**/.panther-ivy/**/*.tmp
+**/.panther-ivy/**/*.lock

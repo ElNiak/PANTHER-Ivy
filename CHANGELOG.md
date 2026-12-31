@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.11.0 - December 2026
+
+### What breaks
+
+- **Verdicts**: only `NO_VIOLATION_FOUND` is a pass. A failed check on a received message is `NON_COMPLIANT`. A run that is cut off, or that stops on the tester's own limits, is `INCONCLUSIVE`, and a tester that died is `TESTER_CRASH`.
+- **`timeout`**: from 1 to 86400 seconds. 0 is refused.
+- **`iterations_per_test`**: had no effect and now gives a warning. Use `iterations` of the test.
+- **`quic_server_test_0rtt`**: makes two connections and needs a longer `steps.wait`. It refuses Shadow.
+- **`version: draft29`**: tests draft 29 against the configured peer. It used to offer version 1 to 127.0.0.1.
+- **`runtime_duration`**: the seconds that the container ran, or `None`.
+- **MiniP**: the tester's output is in `stdout.log` and `stderr.log`, no longer in `testers.log` and `testers.err`.
+- **`panther ivy test --version`**: refuses a version without a file of that name.
+- **Session ticket and limits files** of a QUIC tester: in the `artifacts/` folder of the run.
+- **The `lsp` extra**: installs the language server from Python 3.11 on only.
+- **`ivy_check`**: a proof that passed only because of the fault in assignments (see `Fixed`) now fails. An index such as `r(g(X))`, whose variable stands nowhere by itself, is refused with an error; so is `p(g(X)).f(X)`, where the base `p(g(X))` has no such index. After an assignment to a field whose variables are called `V0`, `V1` and so on, a true statement that was proved before may no longer be proved: use other names.
+
+### Fixed
+
+- **Ivy, assignments to an element**: for a function of a type with variants, the verifier could prove false statements after `f(i) := x`, because the constraints on the new value held for every index. The same happened, for any function, relation or field, when an index repeats a variable (`r(X,X) := ...`) or holds one inside a term (`r(X,g(X)) := ...`). For a field, `p(i).f := *` changed the field for every record with the same value, or not at all; it now changes the record that is named. After an assignment to a field of `p(i)`, the verifier also keeps what it knew about every other `p(j)`.
+- **Ivy, counterexamples**: with `trace=true`, the trace after an assignment to a type with variants shows the steps of the action. It ended with `annotation error`.
+- **The Python class `api.IvyExecutor` of this repository, used without Docker**: runs the generated commands in a shell. It split them into words, so the copy of the compiled program into the build folder always failed. At its time limit it now stops everything that a command started. The command `panther ivy` was not affected.
+- **`api.IvyExecutor` with `docker run`**: all commands share one container.
+- **Generated compile commands**: accept a blank in the name of the build folder.
+- **`get_test_results()` of the tester**: follows the analysis. It always returned a failure; the results that PANTHER reports were not affected.
+
 ## 2025-05-23
 
 ### Other

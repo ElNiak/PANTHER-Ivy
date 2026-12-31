@@ -285,7 +285,6 @@ lexer = lex.lex()
 
 # Yacc example
 
-import ply.yacc as yacc
 
 def p_events(p):
     'events : '
@@ -414,9 +413,8 @@ def parse(s):
 
 
 # Build the parser
-import os
-tabdir = os.path.dirname(os.path.abspath(__file__))
-parser = yacc.yacc(tabmodule='ev_parsetab',errorlog=yacc.NullLogger(),outputdir=tabdir)
+import sys
+parser = iu.build_parser(sys.modules[__name__], 'ev_parsetab')
 #parser = yacc.yacc(tabmodule='ev_parsetab',outputdir=tabdir)
 
 if __name__ == '__main__':

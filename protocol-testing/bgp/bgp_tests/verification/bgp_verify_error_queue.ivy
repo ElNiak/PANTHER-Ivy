@@ -1,0 +1,86 @@
+#lang ivy1.7
+
+# BGP verification-only harness: error-queue invariant (v2, shim-free)
+#
+# THIS IS NOT A TEST. It is never run against an IUT and must never be
+# selected in an experiment config. PANTHER test discovery scans bgp_tests/
+# recursively and lists this file with role "unknown"; ignore that entry.
+#
+# Purpose: let ivy_verify with isolate=this discharge the invariant
+#
+#     is_errored(C) -> queued_error(C) ~= bgp_error_code.not_a_mess
+#
+# declared in bgp_stack/bgp_notification_message.ivy (the guard for the
+# Hold Timer Expired NOTIFICATION of RFC 4271 section 6.5). Isolate "this" on
+# the full speaker tests does not terminate, so this entry file exports only
+# the four actions that write is_errored:
+#   - hold_timer_expired                                   (bgp_utils/bgp_time.ivy)
+#   - bgp_error_subcode.type_bgp_header_error_subcode.handle (bgp_stack/bgp_error_code.ivy)
+#   - bgp_error_subcode.type_bgp_open_error_subcode.handle   (bgp_stack/bgp_error_code.ivy)
+#   - bgp_error_subcode.type_bgp_update_error_subcode.handle (bgp_stack/bgp_error_code.ivy)
+#
+# Why v2: v1 included bgp_shim, which implements the network callbacks
+# (net.connected, net.accept, net.recv_tcp). Those implementations are
+# implicit entry points of isolate "this", so v1 timed out (840 s) with every
+# guarantee failure on net.recv_tcp (bgp_shim.ivy:93) -> behavior ->
+# bgp_header_message_event. v2 includes the model files directly and brings
+# in no network module: no bgp_shim, no bgp_entities/*, no bgp_fsm (it mixes
+# into net.connected / net.accept; its `after hold_timer_expired` writes only
+# conn_state), no bgp_locale (it instantiates net), no bgp_header_message
+# (it needs the shim's serdes instances and header_type and bgp_fsm's
+# conn_state; nothing below needs it), and no serdes modules.
+#
+# Harness assumptions (stubs below). Each stands in for a declaration that
+# exists only in an excluded file, and none touches is_errored, queued_error
+# or queued_suberror:
+#   - relation isup(A:ip.addr)            -- bgp_shims/bgp_shim.ivy:43; left
+#                                            unconstrained
+#   - import action show_connected_open   -- bgp_shims/bgp_shim.ivy:199; external
+#                                            logging hook, no state
+#   - action bgpid_to_endpoint           -- bgp_entities/ivy_bgp_speaker_behavior.ivy:65;
+#                                            empty body, result unconstrained
+#   - parameter speaker_b_as              -- bgp_entities/ivy_bgp_speaker.ivy:12;
+#                                            copied verbatim
+#   - parameter speaker_impl_as           -- bgp_entities/ivy_bgp_speaker.ivy:22;
+#                                            copied verbatim
+# The message events that read these are not exported here, so their
+# `require` sites are never proof obligations of this isolate.
+#
+# Deliberately absent: network setup in "after init", a _finalize action,
+# and RFC bracket tags (coverage scans every source line, so a tag here would
+# inflate coverage for no new checking).
+
+include byte_stream
+include ip
+include bgp_type
+
+# harness stub: stands in for bgp_shims/bgp_shim.ivy:43; touches no error state
+relation isup(A:ip.addr)
+
+# harness stub: stands in for bgp_shims/bgp_shim.ivy:199; touches no error state
+import action show_connected_open(b:bool)
+
+# harness stub: stands in for bgp_entities/ivy_bgp_speaker_behavior.ivy:65; touches no error state
+action bgpid_to_endpoint(src:bgp_id) returns (pid:ip.addr) = {
+}
+
+# harness stub: stands in for bgp_entities/ivy_bgp_speaker.ivy:12; touches no error state
+parameter speaker_b_as   : as_number = 1
+
+# harness stub: stands in for bgp_entities/ivy_bgp_speaker.ivy:22; touches no error state
+parameter speaker_impl_as   : as_number = 2
+
+include bgp_error_code
+include bgp_autonomous_system
+include bgp_keepalive_message
+include bgp_notification_message
+include bgp_update_message
+include bgp_rib
+include bgp_open_message
+include bgp_time
+include bgp_application
+
+export hold_timer_expired
+export bgp_error_subcode.type_bgp_header_error_subcode.handle
+export bgp_error_subcode.type_bgp_open_error_subcode.handle
+export bgp_error_subcode.type_bgp_update_error_subcode.handle

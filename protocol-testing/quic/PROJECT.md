@@ -1,8 +1,8 @@
 ---
 protocol: quic
 version: unknown
-mode: idle
-phase: 0
+mode: review
+phase: init
 journal_pointer: .panther-ivy/workflow-journal.yaml#null
 last_verify:
   status: NOT_RUN

@@ -77,24 +77,30 @@ after init {
    close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
 
 ```
-before frame.new_connection_id.handle(f:frame.new_connection_id,scid:cid,dcid:cid) {
-    if _generating {
-        require scid = the_cid;
+include ivy_quic_more_ids_than_the_peer_takes
+
+# The tester keeps one address. On a new path a server goes to another one of the
+# tester's IDs and may retire the old one, and this test is about their number only.
+
+before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
+    if _generating & ~version_negociated {
+        require src = client.ep;
     }
 }
 
 ```
-Generate connection_close frames only for the environment process(es).
+This test provokes CONNECTION_ID_LIMIT_ERROR. Below the peer's limit it is wrong.
 
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x9) & gave_too_many_ids }
+
+```
+Generate connection_close frames only for the environment process(es).
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_connection_id_limit_error
     }
 }
 
@@ -136,7 +142,9 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_connection_id_limit_error;
+    require ~is_no_error | ~peer_read_too_many_ids;
+    call say_when_ids_were_missing
 }
 ```

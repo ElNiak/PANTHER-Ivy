@@ -1,11 +1,13 @@
 # Pattern Catalog — Machine-readable registry of formal model patterns
-# Used by ivy_pattern_analysis MCP tool and /nct-add-pattern command
+# Read by ivy_patterns(mode="scaffold", protocol="<protocol>", pattern=<kind>), which
+# loads the templates each pattern names below from this folder
 #
 # Each pattern entry defines:
 #   description: Human-readable purpose
 #   layer: Which layer(s) of the 14-layer architecture this belongs to
 #   depends_on: Other patterns that must exist first
-#   templates: Map of variant names to template file paths (relative to patterns/)
+#   templates: Map of variant names to template file paths (relative to patterns/);
+#     each file ends in .ivy.template, so the indexer skips it as no Ivy source
 #   detection: How to find this pattern in existing models
 #     file_pattern: Glob pattern for matching files
 #     markers: Regex patterns that indicate this pattern
@@ -17,10 +19,10 @@ patterns:
     layer: 13
     depends_on: [variants]
     templates:
-      binary_ser: serdes/binary_ser_template.ivy
-      binary_deser: serdes/binary_deser_template.ivy
-      json_ser: serdes/json_ser_template.ivy
-      json_deser: serdes/json_deser_template.ivy
+      binary_ser: serdes/binary_ser_template.ivy.template
+      binary_deser: serdes/binary_deser_template.ivy.template
+      json_ser: serdes/json_ser_template.ivy.template
+      json_deser: serdes/json_deser_template.ivy.template
     detection:
       file_pattern: "*_ser.ivy"
       markers:
@@ -34,7 +36,7 @@ patterns:
     layer: 4
     depends_on: []
     templates:
-      frame: variants/variant_frame_template.ivy
+      frame: variants/variant_frame_template.ivy.template
     detection:
       file_pattern: "*_frame.ivy"
       markers:
@@ -47,9 +49,9 @@ patterns:
     layer: 11
     depends_on: [variants]
     templates:
-      before_after: monitors/before_after_template.ivy
-      finalize: monitors/finalize_template.ivy
-      export_weight: monitors/export_weight_template.ivy
+      before_after: monitors/before_after_template.ivy.template
+      finalize: monitors/finalize_template.ivy.template
+      export_weight: monitors/export_weight_template.ivy.template
     detection:
       file_pattern: "*_behavior.ivy"
       markers:
@@ -62,10 +64,10 @@ patterns:
   shim:
     description: "Bridge between formal spec and network I/O (socket layer)"
     layer: 12
-    depends_on: [serdes, entities]
+    depends_on: [variants, serdes, entity]
     templates:
-      udp: shims/shim_udp_template.ivy
-      tcp: shims/shim_tcp_template.ivy
+      udp: shims/shim_udp_template.ivy.template
+      tcp: shims/shim_tcp_template.ivy.template
     detection:
       file_pattern: "*_shim*.ivy"
       markers:
@@ -80,7 +82,7 @@ patterns:
     layer: 6
     depends_on: []
     templates:
-      parameterized: modules/parameterized_module_template.ivy
+      parameterized: modules/parameterized_module_template.ivy.template
     detection:
       file_pattern: null
       markers:
@@ -92,8 +94,8 @@ patterns:
     layer: 10
     depends_on: []
     templates:
-      asymmetric: entities/entity_role_pair_template.ivy
-      symmetric: entities/entity_symmetric_template.ivy
+      asymmetric: entities/entity_role_pair_template.ivy.template
+      symmetric: entities/entity_symmetric_template.ivy.template
     detection:
       file_pattern: "*_endpoint.ivy"
       markers:

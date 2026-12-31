@@ -23,6 +23,7 @@ after init {
     initial_max_data_server_0rtt := 5000;
     initial_max_stream_data_bidi_local_server_0rtt := 5000;
     initial_max_stream_id_bidi_server_0rtt := 200;
+    initial_max_stream_id_uni_server_0rtt := 200;
     active_connection_id_limit_server_0rtt := 200;
 }
 
@@ -105,7 +106,8 @@ before frame.new_token.handle(f:frame.new_token,scid:cid,dcid:cid) {
     if _generating {
         require client.ep.addr ~= 0;
         require scid = the_cid;
-        require f.length = 1; # TODO bug for > 1
+        require f.length = 1;
+        require f.data.end = f.length;
     }
 }
 

@@ -81,9 +81,9 @@ object quic_ser_vn = {}
                         setn(8,1);
                 }
                 if((res != 0 && res != 1) || scid_vn == 0)
-                    setn(res,scid_vn); //scid_vn
+                    quic_write_cid(*this,res,scid_vn); //scid_vn
                 else
-			        setn(res,8);
+			        quic_write_cid(*this,res,8);
                 std::cerr << "ser res dcid 2 " << res << "\n";
                 state = quic_s_scid;
             }
@@ -98,10 +98,10 @@ object quic_ser_vn = {}
                 if (long_format) {
                     if((res == 0 || res == 1) && scid_vn != 0){
                         setn(8,1);
-                        setn(res,8);
+                        quic_write_cid(*this,res,8);
                     } else {
                         setn(dcid_vn,1);
-                        setn(res,dcid_vn);
+                        quic_write_cid(*this,res,dcid_vn);
                     }
                 }
 		        std::cerr << "ser res scid_h 1 " << res << "\n";

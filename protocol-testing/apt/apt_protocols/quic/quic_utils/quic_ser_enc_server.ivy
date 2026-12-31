@@ -130,9 +130,9 @@ object quic_ser_enc_server = {}
                         setn(8,1);
                 }
                 if((res != 0 && res != 1) || scid_h_server == 0)
-                    setn(res,scid_h_server); //scid_h_server
+                    quic_write_cid(*this,res,scid_h_server); //scid_h_server
                 else
-                    setn(res,8);
+                    quic_write_cid(*this,res,8);
                 std::cerr << "ser res scid_h_server 2 " << res << "\n";
                 std::cerr << "ser res scid_h_server " << scid_h_server << "\n";
                 state = quic_s_scid;
@@ -144,10 +144,10 @@ object quic_ser_enc_server = {}
                 if (long_format) {
                     if((res == 0 || res == 1) && dcid_h_server != 0){
                         setn(8,1);
-                        setn(res,8);
+                        quic_write_cid(*this,res,8);
                     } else {
                     	setn(dcid_h_server,1);
-		    	        setn(res,dcid_h_server);
+		    	        quic_write_cid(*this,res,dcid_h_server);
 		            }
                 }
 		        std::cerr << "ser res dcid_h_server 1 " << res << "\n";

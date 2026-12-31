@@ -414,9 +414,9 @@ module quic_protection(tls_id,tls) = {
         h.hdr_type := bfe[0][6](pkt.value(0));
         if h.hdr_long {
             var dcil : stream_pos := bfe[0][7](pkt.value(5));
-            h.dcid := bytes_to_cid(pkt.segment(6,6+dcil));
+            h.dcid := header_cid(pkt.segment(6,6+dcil),decrypt);
             var scil : stream_pos := bfe[0][7](pkt.value(6+dcil));
-            h.scid := bytes_to_cid(pkt.segment(7+dcil,7+dcil+scil));
+            h.scid := header_cid(pkt.segment(7+dcil,7+dcil+scil),decrypt);
             if decrypt {
                 client_initial_scil := scil;
             };
@@ -440,9 +440,11 @@ module quic_protection(tls_id,tls) = {
         else {
             #todo check if good for client test too
             if ~decrypt {
-                h.dcid := bytes_to_cid(pkt.segment(1,1+client_initial_scil));
-                h.payload_length_pos := 1+client_initial_scil;
-                h.pkt_num_pos := 1+client_initial_scil;
+                # The length that the serializer wrote.
+                var dcil : stream_pos := sent_cid_len(pkt,client_initial_scil);
+                h.dcid := header_cid(pkt.segment(1,1+dcil),false);
+                h.payload_length_pos := 1+dcil;
+                h.pkt_num_pos := 1+dcil;
             } else {
                 h.dcid := bytes_to_cid(pkt.segment(1,1+8));
                 h.payload_length_pos := 1+8;
@@ -542,9 +544,26 @@ module quic_protection(tls_id,tls) = {
 
     action bytes_to_cid(bytes:stream_data) returns (val:cid) = {
         <<<
-        val.val = 0;
-        for (unsigned i = 0; i < bytes.size(); i++)
-            val.val = (val.val << 8) + bytes[i];
+        val.val = quic_cid_from_bytes(bytes);
+        >>>
+    }
+
+    # The number of an identifier in a packet's header. Its bytes are kept only when
+    # the other side sent the packet.
+
+    action header_cid(bytes:stream_data,keep:bool) returns (val:cid) = {
+        <<<
+        val.val = keep ? quic_cid_from_bytes(bytes) : quic_cid_number(bytes);
+        >>>
+    }
+
+    # The length of the destination identifier in a short packet that the tester
+    # wrote. `otherwise` is the answer for a packet that begins with none that the
+    # tester wrote last or keeps.
+
+    action sent_cid_len(pkt:stream_data,otherwise:stream_pos) returns (len:stream_pos) = {
+        <<<
+        len = quic_sent_cid_len(pkt,otherwise);
         >>>
     }
 

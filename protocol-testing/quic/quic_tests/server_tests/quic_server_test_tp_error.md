@@ -47,7 +47,7 @@ ack_delay_exponent (0x0a):  The acknowledgement delay exponent is an
 
 ```
     var acl_del : ack_delay_exponent;
-    acl_del.exponent_8 := greater_microsecs(21);
+    acl_del.exponent_8 := greater_microseconds(20);
     require acl_del.exponent_8 > 20; # useless generating now working here
     tp.transport_parameters := tp.transport_parameters.append(acl_del);
 }
@@ -64,19 +64,29 @@ after init {
     call tls_api.upper.create(0,false,extns);  # false means this instance of tls is not a server
 }
 
+```
+"An endpoint MUST treat receipt of a transport parameter with an invalid value as a
+connection error of type TRANSPORT_PARAMETER_ERROR." [rfc9000:7.4] Only the tester may
+send one here.
+
+```
+after ack_delay_exponent_allowed(scid:cid,exponent:microseconds) returns (ok:bool) {
+    ok := ok | scid = the_cid
+}
+
+```
+This test provokes TRANSPORT_PARAMETER_ERROR.
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x8) }
 
 ```
 Generate connection_close frames only for the environment process(es).
-
-Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_transport_parameter_error
     }
 }
 
@@ -124,7 +134,8 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_transport_parameter_error;
+    require ~is_no_error;
 }
 ```

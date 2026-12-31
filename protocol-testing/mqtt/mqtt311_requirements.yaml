@@ -1,0 +1,759 @@
+# Partial requirement list, a first slice of the standard. It holds the numbered statements [MQTT-x.y.z-n]
+# of Sections 1.5.3, 2.2.2, 2.3.1, 3.1, 3.2, 3.8.4, 3.9.3, 3.12.4, 3.14, 4.1 and 4.8 (78 of the 140 in the
+# standard) and two MUST statements without a number (3.1.4:auth_close and 3.2.2.1:reserved_flags). It holds
+# none of Sections 3.3 (PUBLISH), 3.6, 3.8.1, 3.8.3, 3.10, 4.3 to 4.7, 6 and 7, and leaves out the SHOULD
+# and MAY statements without a number.
+#
+# No model or test of MQTT exists in this repository yet. The tests, the runs, the Ivy client and the Ivy
+# broker that the notes name are planned ones. `testable: false` means that the planned first tests do not
+# check the statement; its note says why.
+#
+# Determination ids (d-...) refer to the project's design record, which is not published.
+#
+# Each `text` is quoted word for word from the standard. These texts are not under this repository's MIT
+# licence but under the terms of OASIS, given here in full from the standard's section "Notices":
+#
+# Copyright © OASIS Open 2014. All Rights Reserved.
+#
+# All capitalized terms in the following text have the meanings assigned to them in the OASIS Intellectual
+# Property Rights Policy (the "OASIS IPR Policy"). The full Policy may be found at the OASIS website.
+#
+# This document and translations of it may be copied and furnished to others, and derivative works that
+# comment on or otherwise explain it or assist in its implementation may be prepared, copied, published, and
+# distributed, in whole or in part, without restriction of any kind, provided that the above copyright
+# notice and this section are included on all such copies and derivative works. However, this document
+# itself may not be modified in any way, including by removing the copyright notice or references to OASIS,
+# except as needed for the purpose of developing any document or deliverable produced by an OASIS Technical
+# Committee (in which case the rules applicable to copyrights, as set forth in the OASIS IPR Policy, must be
+# followed) or as required to translate it into languages other than English.
+#
+# The limited permissions granted above are perpetual and will not be revoked by OASIS or its successors or
+# assigns.
+#
+# This document and the information contained herein is provided on an "AS IS" basis and OASIS DISCLAIMS ALL
+# WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT THE USE OF THE INFORMATION
+# HEREIN WILL NOT INFRINGE ANY OWNERSHIP RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS FOR
+# A PARTICULAR PURPOSE.
+#
+# OASIS requests that any OASIS Party or any other party that believes it has patent claims that would
+# necessarily be infringed by implementations of this OASIS Committee Specification or OASIS Standard, to
+# notify OASIS TC Administrator and provide an indication of its willingness to grant patent licenses to
+# such patent claims in a manner consistent with the IPR Mode of the OASIS Technical Committee that produced
+# this specification.
+#
+# OASIS invites any party to contact the OASIS TC Administrator if it is aware of a claim of ownership of
+# any patent claims that would necessarily be infringed by implementations of this specification by a patent
+# holder that is not willing to provide a license to such patent claims in a manner consistent with the IPR
+# Mode of the OASIS Technical Committee that produced this specification. OASIS may include such claims on
+# its website, but disclaims any obligation to do so.
+#
+# OASIS takes no position regarding the validity or scope of any intellectual property or other rights that
+# might be claimed to pertain to the implementation or use of the technology described in this document or
+# the extent to which any license under such rights might or might not be available; neither does it
+# represent that it has made any effort to identify any such rights. Information on OASIS' procedures with
+# respect to rights in any document or deliverable produced by an OASIS Technical Committee can be found on
+# the OASIS website. Copies of claims of rights made available for publication and any assurances of
+# licenses to be made available, or the result of an attempt made to obtain a general license or permission
+# for the use of such proprietary rights by implementers or users of this OASIS Committee Specification or
+# OASIS Standard, can be obtained from the OASIS TC Administrator. OASIS makes no representation that any
+# information or list of intellectual property rights will at any time be complete, or that any claims in
+# such list are, in fact, Essential Claims.
+#
+# The name "OASIS" is a trademark of OASIS, the owner and developer of this specification, and should be
+# used only to refer to the organization and its official outputs. OASIS welcomes reference to, and
+# implementation and use of, specifications, while reserving the right to enforce its marks against
+# misleading uses. Please see https://www.oasis-open.org/policies-guidelines/trademark for above guidance.
+#
+# The pseudocode of the standard for the Remaining Length (Section 2.2.3) checks the range too late. OASIS
+# corrects it in "MQTT Version 3.1.1 Errata 01":
+# https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/errata01/os/mqtt-v3.1.1-errata01-os.html. No statement in
+# this list changes.
+rfc: MQTT-3.1.1
+title: MQTT Version 3.1.1 (OASIS Standard, 29 October 2014)
+metadata:
+  source: https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html
+  # SHA-256 of spec/mqtt-v3.1.1-os.txt, a plain-text copy of the source page.
+  content_hash: 0208d69c0d1a4cc58b9e57976552cdda3a9a372da66cb5b67b9b0306deda07ca
+requirements:
+  mqtt311:1.5.3:1:
+    text: The character data in a UTF-8 encoded string MUST be well-formed UTF-8 as defined by the Unicode
+      specification [Unicode] and restated in RFC 3629 [RFC3629]. In particular this data MUST NOT include
+      encodings of code points between U+D800 and U+DFFF. If a Server or Client receives a Control Packet
+      containing ill-formed UTF-8 it MUST close the Network Connection.
+    section: 1.5.3
+    level: MUST
+    layer: data-representation
+    testable: true
+    note: 'Binds both: every sender''s strings; the receiver closes on ill-formed UTF-8. Only the sender''s
+      half is asserted; the receiver-closes half is a negative test.'
+  mqtt311:1.5.3:2:
+    text: A UTF-8 encoded string MUST NOT include an encoding of the null character U+0000. If a receiver
+      (Server or Client) receives a Control Packet containing U+0000 it MUST close the Network Connection.
+    section: 1.5.3
+    level: MUST
+    layer: data-representation
+    testable: true
+    note: 'Binds both: every sender''s strings; the receiver closes on U+0000. Only the sender''s half
+      is asserted; the receiver-closes half is a negative test.'
+  mqtt311:1.5.3:3:
+    text: A UTF-8 encoded sequence 0xEF 0xBB 0xBF is always to be interpreted to mean U+FEFF ("ZERO WIDTH
+      NO-BREAK SPACE") wherever it appears in a string and MUST NOT be skipped over or stripped off by
+      a packet receiver.
+    section: 1.5.3
+    level: MUST NOT
+    layer: data-representation
+    testable: false
+    note: 'Binds the receiver. Not observable in the slice: no packet echoes a received string.'
+  mqtt311:2.2.2:1:
+    text: Where a flag bit is marked as “Reserved” in Table 2.2 - Flag Bits, it is reserved for future
+      use and MUST be set to the value listed in that table.
+    section: 2.2.2
+    level: MUST
+    layer: fixed-header
+    testable: true
+    note: 'Binds every sender: reserved flag bits take Table 2.2''s values.'
+  mqtt311:2.2.2:2:
+    text: If invalid flags are received, the receiver MUST close the Network Connection.
+    section: 2.2.2
+    level: MUST
+    layer: fixed-header
+    testable: false
+    note: 'Binds the receiver. Out of the first slice: a negative test (only a peer sending malformed
+      or out-of-order input triggers it), which needs fault injection.'
+  mqtt311:2.3.1:1:
+    text: SUBSCRIBE, UNSUBSCRIBE, and PUBLISH (in cases where QoS > 0) Control Packets MUST contain a
+      non-zero 16-bit Packet Identifier.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: Binds the sender (here the Client's SUBSCRIBE). SUBSCRIBE is framed and answered, never asserted
+      (project decision); PUBLISH and UNSUBSCRIBE are out of the slice.
+  mqtt311:2.3.1:2:
+    text: Each time a Client sends a new packet of one of these types it MUST assign it a currently unused
+      Packet Identifier.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: 'Binds the Client. Out of the first slice: PUBLISH, SUBSCRIBE and UNSUBSCRIBE identifiers are
+      never asserted.'
+  mqtt311:2.3.1:3:
+    text: If a Client re-sends a particular Control Packet, then it MUST use the same Packet Identifier
+      in subsequent re-sends of that packet. The Packet Identifier becomes available for reuse after the
+      Client has processed the corresponding acknowledgement packet. In the case of a QoS 1 PUBLISH this
+      is the corresponding PUBACK; in the case of QoS 2 it is PUBCOMP. For SUBSCRIBE or UNSUBSCRIBE it
+      is the corresponding SUBACK or UNSUBACK.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: 'Binds the Client. Out of the first slice: re-sends belong to QoS 1-2 flows.'
+  mqtt311:2.3.1:4:
+    text: The same conditions apply to a Server when it sends a PUBLISH with QoS > 0.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: 'Binds the Server. Out of the first slice: QoS > 0 PUBLISH. Level MUST is inherited from [MQTT-2.3.1-3],
+      whose conditions this statement applies.'
+  mqtt311:2.3.1:5:
+    text: A PUBLISH Packet MUST NOT contain a Packet Identifier if its QoS value is set to 0.
+    section: 2.3.1
+    level: MUST NOT
+    layer: packet-identifier
+    testable: false
+    note: 'Binds every sender of PUBLISH. Out of the first slice: PUBLISH.'
+  mqtt311:2.3.1:6:
+    text: A PUBACK, PUBREC or PUBREL Packet MUST contain the same Packet Identifier as the PUBLISH Packet
+      that was originally sent.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: 'Binds the sender of PUBACK, PUBREC or PUBREL. Out of the first slice: QoS 1-2 flows.'
+  mqtt311:2.3.1:7:
+    text: Similarly SUBACK and UNSUBACK MUST contain the Packet Identifier that was used in the corresponding
+      SUBSCRIBE and UNSUBSCRIBE Packet respectively.
+    section: 2.3.1
+    level: MUST
+    layer: packet-identifier
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29). The broker-side deserializer is to decode SUBSCRIBE's
+      Packet Identifier so that the SUBACK echoes it.
+  mqtt311:3.1.0:1:
+    text: After a Network Connection is established by a Client to a Server, the first Packet sent from
+      the Client to the Server MUST be a CONNECT Packet.
+    section: 3.1.0
+    level: MUST
+    layer: connect
+    testable: true
+    note: Binds the Client.
+  mqtt311:3.1.0:2:
+    text: The Server MUST process a second CONNECT Packet sent from a Client as a protocol violation and
+      disconnect the Client.
+    section: 3.1.0
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.2:1:
+    text: If the protocol name is incorrect the Server MAY disconnect the Client, or it MAY continue processing
+      the CONNECT packet in accordance with some other specification. In the latter case, the Server MUST
+      NOT continue to process the CONNECT packet in line with this specification.
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.2:2:
+    text: The Server MUST respond to the CONNECT Packet with a CONNACK return code 0x01 (unacceptable
+      protocol level) and then disconnect the Client if the Protocol Level is not supported by the Server.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.2:3:
+    text: The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero
+      and disconnect the Client if it is not zero.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.2:4:
+    text: If CleanSession is set to 0, the Server MUST resume communications with the Client based on
+      state from the current Session (as identified by the Client identifier). If there is no Session
+      associated with the Client identifier the Server MUST create a new Session. The Client and Server
+      MUST store the Session after the Client and Server are disconnected.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds both. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.1.2:5:
+    text: After the disconnection of a Session that had CleanSession set to 0, the Server MUST store further
+      QoS 1 and QoS 2 messages that match any subscriptions that the client had at the time of disconnection
+      as part of the Session state.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.1.2:6:
+    text: If CleanSession is set to 1, the Client and Server MUST discard any previous Session and start
+      a new one. This Session lasts as long as the Network Connection. State data associated with this
+      Session MUST NOT be reused in any subsequent Session.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds both. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.1.2:7:
+    text: Retained messages do not form part of the Session state in the Server, they MUST NOT be deleted
+      when the Session ends.
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: retained messages. The spec numbers this statement
+      "[MQTT-3.1.2.7]", a dot for the hyphen, in the body (spec line 2000) and in Appendix B.'
+  mqtt311:3.1.2:8:
+    text: If the Will Flag is set to 1 this indicates that, if the Connect request is accepted, a Will
+      Message MUST be stored on the Server and associated with the Network Connection. The Will Message
+      MUST be published when the Network Connection is subsequently closed unless the Will Message has
+      been deleted by the Server on receipt of a DISCONNECT Packet.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: observable only through publication to a subscriber.'
+  mqtt311:3.1.2:9:
+    text: If the Will Flag is set to 1, the Will QoS and Will Retain fields in the Connect Flags will
+      be used by the Server, and the Will Topic and Will Message fields MUST be present in the payload.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload format.'
+  mqtt311:3.1.2:10:
+    text: The Will Message MUST be removed from the stored Session state in the Server once it has been
+      published or the Server has received a DISCONNECT packet from the Client.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Not observable in the slice: stored Session state.'
+  mqtt311:3.1.2:11:
+    text: If the Will Flag is set to 0 the Will QoS and Will Retain fields in the Connect Flags MUST be
+      set to zero and the Will Topic and Will Message fields MUST NOT be present in the payload.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags and payload format.'
+  mqtt311:3.1.2:12:
+    text: If the Will Flag is set to 0, a Will Message MUST NOT be published when this Network Connection
+      ends.
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: observable only through publication to a subscriber.'
+  mqtt311:3.1.2:13:
+    text: If the Will Flag is set to 0, then the Will QoS MUST be set to 0 (0x00).
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags.'
+  mqtt311:3.1.2:14:
+    text: If the Will Flag is set to 1, the value of Will QoS can be 0 (0x00), 1 (0x01), or 2 (0x02).
+      It MUST NOT be 3 (0x03).
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags.'
+  mqtt311:3.1.2:15:
+    text: If the Will Flag is set to 0, then the Will Retain Flag MUST be set to 0.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags.'
+  mqtt311:3.1.2:16:
+    text: If Will Retain is set to 0, the Server MUST publish the Will Message as a non-retained message.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: observable only through publication to a subscriber.
+      Lead-in (body): "If the Will Flag is set to 1:"'
+  mqtt311:3.1.2:17:
+    text: If Will Retain is set to 1, the Server MUST publish the Will Message as a retained message.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: observable only through publication to a subscriber.
+      Lead-in (body): "If the Will Flag is set to 1:"'
+  mqtt311:3.1.2:18:
+    text: If the User Name Flag is set to 0, a user name MUST NOT be present in the payload.
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags and payload format.'
+  mqtt311:3.1.2:19:
+    text: If the User Name Flag is set to 1, a user name MUST be present in the payload.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags and payload format.'
+  mqtt311:3.1.2:20:
+    text: If the Password Flag is set to 0, a password MUST NOT be present in the payload.
+    section: 3.1.2
+    level: MUST NOT
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags and payload format.'
+  mqtt311:3.1.2:21:
+    text: If the Password Flag is set to 1, a password MUST be present in the payload.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags and payload format.'
+  mqtt311:3.1.2:22:
+    text: If the User Name Flag is set to 0, the Password Flag MUST be set to 0.
+    section: 3.1.2
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT flags.'
+  mqtt311:3.1.2:23:
+    text: It is the responsibility of the Client to ensure that the interval between Control Packets being
+      sent does not exceed the Keep Alive value. In the absence of sending any other Control Packets,
+      the Client MUST send a PINGREQ Packet.
+    section: 3.1.2
+    level: MUST
+    layer: keep-alive
+    testable: true
+    note: 'Binds the Client: keep-alive. To be exercised by the planned mqtt_client_test_connect (Ivy as broker against
+      mosquitto_sub -k). Waived for the Ivy client in mqtt_server_test_connect only, so that it can exercise
+      mqtt311:3.1.2:24 (project decision, determination d-fb3c93e8a7f2).'
+  mqtt311:3.1.2:24:
+    text: If the Keep Alive value is non-zero and the Server does not receive a Control Packet from the
+      Client within one and a half times the Keep Alive time period, it MUST disconnect the Network Connection
+      to the Client as if the network had failed.
+    section: 3.1.2
+    level: MUST
+    layer: keep-alive
+    testable: true
+    note: 'Binds the Server: the 1.5x keep-alive rule. To be exercised by the planned mqtt_server_test_connect: the Ivy
+      client goes silent past 1.5x keep-alive, a scoped waiver of mqtt311:3.1.2:23 for that client, and
+      the test asserts the broker closes the connection (project decision, determination d-fb3c93e8a7f2).'
+  mqtt311:3.1.3:1:
+    text: These fields, if present, MUST appear in the order Client Identifier, Will Topic, Will Message,
+      User Name, Password.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload order.'
+  mqtt311:3.1.3:2:
+    text: Each Client connecting to the Server has a unique ClientId. The ClientId MUST be used by Clients
+      and by Servers to identify state that they hold relating to this MQTT Session between the Client
+      and the Server.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds both. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.1.3:3:
+    text: The Client Identifier (ClientId) MUST be present and MUST be the first field in the CONNECT
+      packet payload.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload.'
+  mqtt311:3.1.3:4:
+    text: The ClientId MUST be a UTF-8 encoded string as defined in Section 1.5.3.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload.'
+  mqtt311:3.1.3:5:
+    text: The Server MUST allow ClientIds which are between 1 and 23 UTF-8 encoded bytes in length, and
+      that contain only the characters "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Server: accept 1-23 byte alphanumeric ClientIds.'
+  mqtt311:3.1.3:6:
+    text: A Server MAY allow a Client to supply a ClientId that has a length of zero bytes, however if
+      it does so the Server MUST treat this as a special case and assign a unique ClientId to that Client.
+      It MUST then process the CONNECT packet as if the Client had provided that unique ClientId.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server (a MAY, then MUSTs). Not observable in the slice: an assigned ClientId is
+      never sent back in MQTT 3.1.1.'
+  mqtt311:3.1.3:7:
+    text: If the Client supplies a zero-byte ClientId, the Client MUST also set CleanSession to 1.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: a zero-byte ClientId comes with CleanSession 1.'
+  mqtt311:3.1.3:8:
+    text: If the Client supplies a zero-byte ClientId with CleanSession set to 0, the Server MUST respond
+      to the CONNECT Packet with a CONNACK return code 0x02 (Identifier rejected) and then close the Network
+      Connection.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.3:9:
+    text: If the Server rejects the ClientId it MUST respond to the CONNECT Packet with a CONNACK return
+      code 0x02 (Identifier rejected) and then close the Network Connection.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Server: when it rejects a ClientId, CONNACK 0x02 then close. Asserted as its observable
+      half: a CONNACK with return code 0x02 is followed by the close.'
+  mqtt311:3.1.3:10:
+    text: The Will Topic MUST be a UTF-8 encoded string as defined in Section 1.5.3.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload.'
+  mqtt311:3.1.3:11:
+    text: The User Name MUST be a UTF-8 encoded string as defined in Section 1.5.3.
+    section: 3.1.3
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Client: CONNECT payload.'
+  mqtt311:3.1.4:1:
+    text: The Server MUST validate that the CONNECT Packet conforms to section 3.1 and close the Network
+      Connection without sending a CONNACK if it does not conform.
+    section: 3.1.4
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.1.4:2:
+    text: If the ClientId represents a Client already connected to the Server then the Server MUST disconnect
+      the existing Client.
+    section: 3.1.4
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.1.4:3:
+    text: The Server MUST perform the processing of CleanSession that is described in section 3.1.2.4.
+    section: 3.1.4
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: needs state across connections or a second connection.
+      Lead-in (body): "If validation is successful the Server performs the following steps."'
+  mqtt311:3.1.4:4:
+    text: The Server MUST acknowledge the CONNECT Packet with a CONNACK Packet containing a zero return
+      code.
+    section: 3.1.4
+    level: MUST
+    layer: connect
+    testable: true
+    note: 'Binds the Server: a valid CONNECT gets CONNACK with return code 0. Lead-in (body): "If validation
+      is successful the Server performs the following steps."'
+  mqtt311:3.1.4:5:
+    text: If the Server rejects the CONNECT, it MUST NOT process any data sent by the Client after the
+      CONNECT Packet.
+    section: 3.1.4
+    level: MUST NOT
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Not observable in the slice: what a Server does not process.'
+  mqtt311:3.2.0:1:
+    text: The first packet sent from the Server to the Client MUST be a CONNACK Packet.
+    section: 3.2.0
+    level: MUST
+    layer: connack
+    testable: true
+    note: Binds the Server.
+  mqtt311:3.2.2:1:
+    text: If the Server accepts a connection with CleanSession set to 1, the Server MUST set Session Present
+      to 0 in the CONNACK packet in addition to setting a zero return code in the CONNACK packet.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: true
+    note: 'Binds the Server: CleanSession 1 accepted gives Session Present 0.'
+  mqtt311:3.2.2:2:
+    text: If the Server accepts a connection with CleanSession set to 0, the value set in Session Present
+      depends on whether the Server already has stored Session state for the supplied client ID. If the
+      Server has stored Session state, it MUST set Session Present to 1 in the CONNACK packet.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: false
+    note: 'Binds the Server. Out of the first slice: needs state across connections or a second connection.'
+  mqtt311:3.2.2:3:
+    text: If the Server does not have stored Session state, it MUST set Session Present to 0 in the CONNACK
+      packet. This is in addition to setting a zero return code in the CONNACK packet.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: true
+    note: 'Binds the Server. Holds only for a ClientId the Server has never stored: the Ivy client uses
+      a fresh random ClientId with CleanSession 0 on every connection, so Session Present must be 0 (project
+      decision, determination d-626c27f5b62c).'
+  mqtt311:3.2.2:4:
+    text: If a server sends a CONNACK packet containing a non-zero return code it MUST set Session Present
+      to 0.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: true
+    note: Binds the Server.
+  mqtt311:3.2.2:5:
+    text: If a server sends a CONNACK packet containing a non-zero return code it MUST then close the
+      Network Connection.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: true
+    note: Binds the Server.
+  mqtt311:3.2.2:6:
+    text: If none of the return codes listed in Table 3.1 – Connect Return code values are deemed applicable,
+      then the Server MUST close the Network Connection without sending a CONNACK.
+    section: 3.2.2
+    level: MUST
+    layer: connack
+    testable: false
+    note: 'Binds the Server. Not observable in the slice: when no return code applies.'
+  mqtt311:3.8.4:1:
+    text: When the Server receives a SUBSCRIBE Packet from a Client, the Server MUST respond with a SUBACK
+      Packet.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29).
+  mqtt311:3.8.4:2:
+    text: The SUBACK Packet MUST have the same Packet Identifier as the SUBSCRIBE Packet that it is acknowledging.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29).
+  mqtt311:3.8.4:3:
+    text: If a Server receives a SUBSCRIBE Packet containing a Topic Filter that is identical to an existing
+      Subscription’s Topic Filter then it MUST completely replace that existing Subscription with a new
+      Subscription. The Topic Filter in the new Subscription will be identical to that in the previous
+      Subscription, although its maximum QoS value could be different. Any existing retained messages
+      matching the Topic Filter MUST be re-sent, but the flow of publications MUST NOT be interrupted.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: 'Binds the Server. Out of the first slice: subscriptions.'
+  mqtt311:3.8.4:4:
+    text: If a Server receives a SUBSCRIBE packet that contains multiple Topic Filters it MUST handle
+      that packet as if it had received a sequence of multiple SUBSCRIBE packets, except that it combines
+      their responses into a single SUBACK response.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: 'Binds the Server. Out of the first slice: subscriptions.'
+  mqtt311:3.8.4:5:
+    text: The SUBACK Packet sent by the Server to the Client MUST contain a return code for each Topic
+      Filter/QoS pair. This return code MUST either show the maximum QoS that was granted for that Subscription
+      or indicate that the subscription failed.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29).
+  mqtt311:3.8.4:6:
+    text: The Server might grant a lower maximum QoS than the subscriber requested. The QoS of Payload
+      Messages sent in response to a Subscription MUST be the minimum of the QoS of the originally published
+      message and the maximum QoS granted by the Server. The server is permitted to send duplicate copies
+      of a message to a subscriber in the case where the original message was published with QoS 1 and
+      the maximum QoS granted was QoS 0.
+    section: 3.8.4
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: 'Binds the Server. Out of the first slice: delivery to subscribers.'
+  mqtt311:3.9.3:1:
+    text: The order of return codes in the SUBACK Packet MUST match the order of Topic Filters in the
+      SUBSCRIBE Packet.
+    section: 3.9.3
+    level: MUST
+    layer: subscribe
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29).
+  mqtt311:3.9.3:2:
+    text: SUBACK return codes other than 0x00, 0x01, 0x02 and 0x80 are reserved and MUST NOT be used.
+    section: 3.9.3
+    level: MUST NOT
+    layer: subscribe
+    testable: false
+    note: Binds the Server (here the Ivy broker). The minimal SUBACK of the planned Ivy broker is to follow this
+      without asserting it (project decision, 2026-10-29).
+  mqtt311:3.12.4:1:
+    text: The Server MUST send a PINGRESP Packet in response to a PINGREQ Packet.
+    section: 3.12.4
+    level: MUST
+    layer: keep-alive
+    testable: true
+    note: Binds the Server.
+  mqtt311:3.14.1:1:
+    text: The Server MUST validate that reserved bits are set to zero and disconnect the Client if they
+      are not zero.
+    section: 3.14.1
+    level: MUST
+    layer: disconnect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: a negative test (only a peer sending malformed or
+      out-of-order input triggers it), which needs fault injection.'
+  mqtt311:3.14.4:1:
+    text: MUST close the Network Connection.
+    section: 3.14.4
+    level: MUST
+    layer: disconnect
+    testable: true
+    note: 'Binds the Client. Lead-in (body): "After sending a DISCONNECT Packet the Client:"'
+  mqtt311:3.14.4:2:
+    text: MUST NOT send any more Control Packets on that Network Connection.
+    section: 3.14.4
+    level: MUST NOT
+    layer: disconnect
+    testable: true
+    note: 'Binds the Client. Lead-in (body): "After sending a DISCONNECT Packet the Client:"'
+  mqtt311:3.14.4:3:
+    text: MUST discard any Will Message associated with the current connection without publishing it,
+      as described in Section 3.1.2.5.
+    section: 3.14.4
+    level: MUST
+    layer: disconnect
+    testable: false
+    note: 'Binds the Server. Out of the first slice: observable only through publication to a subscriber.
+      Lead-in (body): "On receipt of DISCONNECT the Server:"'
+  mqtt311:4.1.0:1:
+    text: The Client and Server MUST store Session state for the entire duration of the Session.
+    section: 4.1.0
+    level: MUST
+    layer: session
+    testable: false
+    note: 'Binds both. Not observable in the slice: stored Session state.'
+  mqtt311:4.1.0:2:
+    text: A Session MUST last at least as long it has an active Network Connection.
+    section: 4.1.0
+    level: MUST
+    layer: session
+    testable: false
+    note: 'Binds both. Not observable in the slice: Session lifetime.'
+  mqtt311:4.8.0:1:
+    text: Unless stated otherwise, if either the Server or Client encounters a protocol violation, it
+      MUST close the Network Connection on which it received that Control Packet which caused the protocol
+      violation.
+    section: 4.8.0
+    level: MUST
+    layer: error-handling
+    testable: false
+    note: 'Binds both. Out of the first slice: a negative test (only a peer sending malformed or out-of-order
+      input triggers it), which needs fault injection.'
+  mqtt311:4.8.0:2:
+    text: If the Client or Server encounters a Transient Error while processing an inbound Control Packet
+      it MUST close the Network Connection on which it received that Control Packet.
+    section: 4.8.0
+    level: MUST
+    layer: error-handling
+    testable: false
+    note: 'Binds both. Not inducible in the slice: a Transient Error.'
+  mqtt311:3.1.4:auth_close:
+    text: The Server MAY check that the contents of the CONNECT Packet meet any further restrictions and
+      MAY perform authentication and authorization checks. If any of these checks fail, it SHOULD send
+      an appropriate CONNACK response with a non-zero return code as described in section 3.2 and it MUST
+      close the Network Connection.
+    section: 3.1.4
+    level: MUST
+    layer: connect
+    testable: false
+    note: 'Binds the Server. Unnumbered in the spec (section 3.1.4, item 3; spec line 2479); tagged by
+      name. Out of the first slice: a negative test (only a peer sending malformed or out-of-order input
+      triggers it), which needs fault injection.'
+  mqtt311:3.2.2.1:reserved_flags:
+    text: Byte 1 is the "Connect Acknowledge Flags". Bits 7-1 are reserved and MUST be set to 0.
+    section: 3.2.2.1
+    level: MUST
+    layer: connack
+    testable: true
+    note: 'Binds the Server: checkable on every CONNACK. Unnumbered in the spec (spec line 2642); tagged
+      by name.'

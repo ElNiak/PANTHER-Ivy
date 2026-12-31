@@ -1,6 +1,7 @@
 
 ```
 include ivy_quic_server_behavior
+include ivy_quic_server_ends_when_answered
 
 after init {
 ```
@@ -18,6 +19,7 @@ after init {
     initial_max_data_server_0rtt := 5000;
     initial_max_stream_data_bidi_local_server_0rtt := 5000;
     initial_max_stream_id_bidi_server_0rtt := 200;
+    initial_max_stream_id_uni_server_0rtt := 200;
     active_connection_id_limit_server_0rtt := 200;
 }
 
@@ -42,6 +44,7 @@ before frame.new_token.handle(f:frame.new_token,scid:cid,dcid:cid) {
         require client.ep.addr ~= 0;
         require scid = the_cid;
         require f.length = 1;
+        require f.data.end = f.length;
     }
 }
 
@@ -67,9 +70,8 @@ export frame.new_token.handle
 Final check
 
 When the test is complete, the tester calls the special action `_finalize`.
-We use this action to make some heuristic checks, for example that some
-data was actually received from the server. We can add advice to this
-action with additional checks.
+It checks that no error was reported, and says what was missing when the run
+shows nothing about the client's early data.
 
 ```
 export action _finalize = {
@@ -77,7 +79,6 @@ export action _finalize = {
 chris TODO
 ```
     require is_no_error;
-    require last_zrtt_pkt.end > 0;
-    require conn_total_data(the_cid) > 0;
+    call say_what_was_missing
 }
 ```

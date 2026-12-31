@@ -352,7 +352,7 @@ Generate stop_sending frames only for the environment process(es).
 before frame.stop_sending.handle(f:frame.stop_sending,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-        require f.id = 4;
+        require f.id = 4 | stop_sending_in_bad_state(f.id);
     }
 }
 
@@ -384,7 +384,8 @@ before frame.retire_connection_id.handle(f:frame.retire_connection_id,scid:cid,d
 Generate connection_close frames only for the environment process(es).
 
 Note: requiring the `err_code` is zero on non-generated frames means that
-we stop the test if the peer reports a protocol error.
+we stop the test if the peer reports a protocol error. A test that provokes
+an error names it: see `expected_error`.
 
 ```
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
@@ -393,8 +394,12 @@ before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid)
         require scid = the_cid;
         require f.err_code = 0;
     } else {
-        require is_no_error;
-        call _finalize;
+        if expected_error(f.err_code) {
+            call end_test_at_expected_close
+        } else {
+            require is_no_error;
+            call _finalize;
+        }
     }
 }
 
@@ -406,7 +411,9 @@ before frame.application_close.handle(f:frame.application_close,scid:cid,dcid:ci
     if _generating {
         require scid = the_cid;
     } else {
-        require is_no_error;
+```
+The code is the application's own, not one of QUIC's errors.
+```
         call _finalize;
     }
 }
@@ -436,9 +443,7 @@ before frame.stream_data_blocked.handle(f:frame.stream_data_blocked,scid:cid,dci
 }
 
 ```
-Generate max_data frames only for the environment process(es). Here, for
-non-generated frames, we check that the max_data value doesn't decrease.
-This is not forbidden, but it seems like a good thing to check.
+Generate max_data frames only for the environment process(es).
 
 ```
 before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
@@ -447,7 +452,8 @@ before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
+        # A lower limit than before is accepted: "it is not an error to advertise a
+        # smaller limit, but the smaller limit has no effect." [rfc9000:4.1]
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 ```

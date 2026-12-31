@@ -53,7 +53,18 @@ std::cerr << d << std::endl;
         if(session_file != NULL) {
             std::cerr << "PROOTPATH 5b " << session_file<< "\n";
             pathname2 += session_file;
-            pathname2 += "/PANTHER_IVY_BASE_DIR/protocol-testing/minip/";
+            pathname2 += "/";
+
+            // PANTHER names the folder of the model in use in this variable
+            const char* base_dir = getenv("PANTHER_IVY_BASE_DIR");
+            if (base_dir) {
+                std::cerr << "PANTHER_IVY_BASE_DIR 5b " << base_dir << "\n";
+                pathname2 = base_dir;
+            } else {
+                std::cerr << "Using default PANTHER_IVY_BASE_DIR\n";
+                pathname2 += "panther_ivy/protocol-testing/minip";
+            }
+            pathname2 += "/minip_stack/";
             pathname = pathname2 + pathname;
         } else {
             char * session_file2 = getenv("IVY_INCLUDE_PATH");

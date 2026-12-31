@@ -1,7 +1,43 @@
 
 ```
 include ivy_quic_server_behavior
+include ivy_quic_server_ends_when_answered
 
+```
+The early-data (0-RTT) test of a client. The tester is the server, and it accepts
+early data. The client needs a session ticket for it, from an earlier connection
+to a tester that gave the same seven limits as the ones set below.
+
+The client may send as many 0-RTT packets as it likes. Their stream data is held
+to the limits set below, which are the ones that the client remembers
+[rfc9000:7.4.1]. Data outside 0-RTT packets is held to the limits that the tester
+gives in this connection.
+
+A pass says that the client sent early data within those limits, finished the
+handshake, and broke no checked rule until its requests were answered or it closed
+the connection without an error. A close by the application counts as one without an
+error, whatever its code, because that code is the application's own. An answer counts
+once the packet with its end went out, so a pass does not say that the client read it.
+Nor does it say that the client sent no 0-RTT packet too late: nothing here checks
+"A client MUST NOT send 0-RTT packets once it starts processing 1-RTT packets from
+the server." [rfc9000:17.2.3]
+
+The run is inconclusive, and says why, when it shows nothing about the client's
+early data: ivy_quic_server_ends_when_answered lists the causes. A connection that
+only fetches the session ticket is such a run. The test ends at the first moment at
+which no request that the tester has read waits for an answer. It can cut off a
+client that sends another request after a pause, and a request whose packets were
+lost.
+
+An application may also close before the client has read HANDSHAKE_DONE. The client then
+sends that close in a Handshake packet as well, in another form: "Endpoints MUST clear
+the value of the Reason Phrase field and SHOULD use the APPLICATION_ERROR code when
+converting to a CONNECTION_CLOSE of type 0x1c." [rfc9000:10.2.3] In an Initial or
+Handshake packet that code counts as the application's close too. So once the
+handshake is finished, the verdict on a client that uses the code does not depend on
+the moment.
+
+```
 after init {
     server_port := 4444;
 ```
@@ -18,6 +54,7 @@ after init {
     initial_max_data_server_0rtt := 5000;
     initial_max_stream_data_bidi_local_server_0rtt := 5000;
     initial_max_stream_id_bidi_server_0rtt := 200;
+    initial_max_stream_id_uni_server_0rtt := 200;
     active_connection_id_limit_server_0rtt := 200;
 }
 
@@ -56,9 +93,8 @@ export frame.max_stream_data.handle
 Final check
 
 When the test is complete, the tester calls the special action `_finalize`.
-We use this action to make some heuristic checks, for example that some
-data was actually received from the server. We can add advice to this
-action with additional checks.
+It checks that no error was reported, and says what was missing when the run
+shows nothing about the client's early data.
 
 ```
 export action _finalize = {
@@ -66,7 +102,6 @@ export action _finalize = {
 chris TODO
 ```
     require is_no_error;
-    require last_zrtt_pkt.end > 0;
-    require conn_total_data(the_cid) > 0;
+    call say_what_was_missing
 }
 ```

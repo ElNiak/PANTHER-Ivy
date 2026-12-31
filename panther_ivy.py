@@ -5,14 +5,17 @@ This implementation uses specialized mixins for better maintainability and follo
 PANTHER's standard architecture patterns with proper separation of concerns.
 """
 
+import logging
 import os
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from panther.config.core.models import ProtocolConfig
 from panther.config.core.models.service import ServiceConfig
+from panther.config.core.utils.sensitive_keys import is_sensitive_key
+from panther.core.command_processor import masked_command_text
 from panther.core.command_processor.models.shell_command import ShellCommand
 from panther.core.docker_builder.plugin_mixin.service_manager_docker_mixin import (
     ServiceManagerDockerMixin,
@@ -26,6 +29,7 @@ from panther.plugins.services.testers.panther_ivy.ivy_analysis_mixin import (
     IvyAnalysisMixin,
 )
 from panther.plugins.services.testers.panther_ivy.ivy_command_mixin import (
+    CONNECTION_PAIR_SCRIPT,
     IvyCommandMixin,
 )
 from panther.plugins.services.testers.panther_ivy.ivy_network_resolution_mixin import (
@@ -56,17 +60,18 @@ if TYPE_CHECKING:
     name="panther_ivy",
     version="3.1.0",  # Version 3.1 reflects mixin-based refactored architecture
     description="Ivy formal verification tester using mixin-based architecture",
-    supported_protocols=["quic", "bgp"],
+    supported_protocols=["quic", "bgp", "minip"],
     external_dependencies=["z3>=4.8", "python>=3.10"],
     homepage="",
 )
 class PantherIvyServiceManager(
+    # First, so that its list of result files is the one that PANTHER asks for
+    IvyOutputPatternMixin,
     TesterServiceManagerMixin,
     ServiceManagerDockerMixin,
     TesterManagerEventMixin,
     IvyCommandMixin,
     IvyAnalysisMixin,
-    IvyOutputPatternMixin,
     IvyProtocolAwareMixin,
     IvyNetworkResolutionMixin,
     ErrorHandlerMixin,
@@ -77,7 +82,7 @@ class PantherIvyServiceManager(
     This class uses specialized mixins for different concerns:
     -> IvyCommandMixin: Command generation and parameter handling
     -> IvyAnalysisMixin: Output analysis and pattern matching
-    -> IvyOutputPatternMixin: Output file organization and collection
+    -> IvyOutputPatternMixin: The tester's own result files, for the record
     -> IvyProtocolAwareMixin: Protocol-specific configuration handling
     """
 
@@ -134,9 +139,6 @@ class PantherIvyServiceManager(
 
         # Initialize Ivy-specific attributes (after role and protocol are properly set)
         self._initialize_ivy_attributes(service_config_to_test, protocol)
-
-        # Override default output patterns with Ivy-specific patterns
-        self._output_patterns = self.get_output_patterns()
 
         # Set up Ivy-specific Docker volumes
         self._setup_volumes()
@@ -229,6 +231,7 @@ class PantherIvyServiceManager(
         # Set protocol model paths
         self.protocol = protocol
         self._protocol_name_cache = None
+        self._refuse_unsupported_connection_pair()
 
         # Initialize protocol-specific data directory for flexible template system
         protocol_name = self.get_protocol_name()
@@ -265,6 +268,24 @@ class PantherIvyServiceManager(
         self.logger.info(
             f"Initialized PantherIvy service manager for {service_name} with role {self.role} and test: {self.test_to_compile}"
         )
+
+    def _refuse_unsupported_connection_pair(self) -> None:
+        """Refuse a test of two connections where it cannot run as one.
+
+        Raises:
+            ValueError: The service's test needs an earlier connection, and the
+                service runs under Shadow.
+        """
+        if self.first_connection_test() is None:
+            return
+        test_config = getattr(self.test_case, "test_config", None)
+        environment = getattr(test_config, "network_environment", None)
+        if str(getattr(environment, "type", None)) == "shadow_ns":
+            raise ValueError(
+                f"{self.test_to_compile} cannot run under shadow_ns: it runs two "
+                "testers one after the other from a shell script, and Shadow "
+                "starts one program per service. Use docker_compose"
+            )
 
     def adapt_environment_paths(
         self, env_vars: Dict[str, str], use_system_models: bool
@@ -521,9 +542,21 @@ class PantherIvyServiceManager(
         self.adapt_environment_paths(env_vars_to_add, use_system_models)
 
         # Batch add all environment variables
+        # The DEBUG line masks the value of a sensitive name, and a secret that
+        # stands in any other value.
+        debug = self.logger.isEnabledFor(logging.DEBUG)
         for env_name, env_value in env_vars_to_add.items():
             self.environments[env_name] = env_value
-            self.logger.debug(f"Added Ivy environment variable {env_name}={env_value}")
+            if debug:
+                self.logger.debug(
+                    "Added Ivy environment variable %s=%s",
+                    env_name,
+                    (
+                        "<masked>"
+                        if is_sensitive_key(env_name)
+                        else masked_command_text(env_value)
+                    ),
+                )
 
         self.environments["ROLE"] = self.role  # Set role for Ivy service manager
 
@@ -645,7 +678,7 @@ class PantherIvyServiceManager(
                 e,
                 "prepare PantherIvy service manager",
                 reraise=True,
-                category=ErrorCategory.INITIALIZATION,
+                category=ErrorCategory.SERVICE_START,
                 severity=ErrorSeverity.CRITICAL,
             )
             raise
@@ -733,9 +766,24 @@ class PantherIvyServiceManager(
             or f"/opt/panther_ivy/protocol-testing/{self.get_protocol_name()}/"
         )
 
-        self.logger.debug(
-            f"Generated run command for {self.service_name}: {command_binary} with args {cmd_args}"
-        )
+        if first_test := self.first_connection_test():
+            # One command, so that the service's time limit covers both testers.
+            # Its paths are absolute: a service's own working_directory makes
+            # only the binary absolute, not the arguments.
+            script = os.path.join(working_dir, CONNECTION_PAIR_SCRIPT)
+            first = os.path.join(working_dir, build_dir, first_test)
+            second = os.path.join(working_dir, build_dir, self.test_to_compile)
+            second_args = self.generate_ivy_deployment_commands(second_connection=True)
+            cmd_args = f"{script} {first} {cmd_args} -- {second} {second_args}"
+            command_binary = "/bin/bash"
+
+        if self.logger.isEnabledFor(logging.DEBUG):
+            self.logger.debug(
+                "Generated run command for %s: %s with args %s",
+                self.service_name,
+                command_binary,
+                masked_command_text(cmd_args),
+            )
         return {
             "working_dir": working_dir,
             "command_binary": command_binary,
@@ -855,13 +903,15 @@ class PantherIvyServiceManager(
             results["analysis"] = analysis
 
             # Determine success based on analysis
-            if analysis.get("success", False):
+            if analysis.get("passed", False):
                 results["success"] = True
                 self.logger.info(
                     f"Ivy tests completed successfully for {self.service_name}"
                 )
             else:
-                results["errors"].append(analysis.get("error", "Test execution failed"))
+                results["errors"].extend(
+                    analysis.get("failures") or ["Test execution failed"]
+                )
                 self.logger.warning(f"Ivy tests failed for {self.service_name}")
 
             # Store results for later retrieval
@@ -913,10 +963,21 @@ class PantherIvyServiceManager(
         Args:
             outputs: Dictionary of collected outputs to store
         """
-        try:
-            if not isinstance(outputs, dict):
-                raise ValueError(f"Outputs must be a dictionary, got {type(outputs)}")
+        # Checked before the analysis runs, so that a ValueError the analysis
+        # raises is reported as an analysis failure and the outputs are kept
+        if not isinstance(outputs, dict):
+            # Non-dict outputs — store as-is for debugging
+            self._collected_outputs = {"raw_invalid_outputs": outputs}
+            self.handle_error(
+                ValueError(f"Outputs must be a dictionary, got {type(outputs)}"),
+                "set collected outputs (invalid type, raw outputs preserved)",
+                reraise=False,
+                category=ErrorCategory.TEST_EXECUTION,
+                severity=ErrorSeverity.MEDIUM,
+            )
+            return
 
+        try:
             self.logger.debug(
                 f"Setting collected outputs for {self.service_name}: {len(outputs)} items"
             )
@@ -931,26 +992,16 @@ class PantherIvyServiceManager(
 
                 # Update final analysis results
                 self.final_analysis_res = {
-                    "success": analysis.get("success", False),
+                    "success": analysis.get("passed", False),
                     "test_name": getattr(self, "test_to_compile", "unknown"),
                     "role": getattr(self, "role", "unknown"),
                     "outputs": outputs,
                     "analysis": analysis,
-                    "errors": analysis.get("errors", []),
+                    "errors": analysis.get("failures", []),
                 }
 
                 self.logger.info(f"Processed collected outputs for {self.service_name}")
 
-        except ValueError:
-            # Non-dict outputs — store as-is for debugging
-            self._collected_outputs = {"raw_invalid_outputs": outputs}
-            self.handle_error(
-                ValueError(f"Outputs must be a dictionary, got {type(outputs)}"),
-                "set collected outputs (invalid type, raw outputs preserved)",
-                reraise=False,
-                category=ErrorCategory.TEST_EXECUTION,
-                severity=ErrorSeverity.MEDIUM,
-            )
         except Exception as e:
             # Analysis failed but outputs are valid dict (already stored at line above)
             self.handle_error(
@@ -963,13 +1014,13 @@ class PantherIvyServiceManager(
 
     def collect_outputs(self) -> Dict[str, Any]:
         """
-        Collect service outputs using output pattern mixin.
+        Collect the files of the general output patterns.
 
         Returns:
             Dict[str, Any]: Collected outputs
         """
         try:
-            # Use the output patterns from the mixin
+            # The tester's own files are only for the record of a run
             patterns = self.get_output_patterns()
             collected = {}
 
@@ -1003,13 +1054,13 @@ class PantherIvyServiceManager(
 
     def analyze_outputs(self) -> Dict[str, Any]:
         """
-        Analyze outputs using analysis mixin.
-
-        Args:
-            collected_outputs: Dictionary of collected outputs
+        Analyze self.outputs, as set_collected_outputs stored them.
 
         Returns:
             Dict[str, Any]: Analysis results
+
+        Raises:
+            Exception: What the analysis raises, once it is reported.
         """
         try:
             # Use the analysis mixin method

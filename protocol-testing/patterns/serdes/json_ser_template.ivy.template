@@ -3,18 +3,21 @@
 # =============================================================================
 # Pattern:     json_ser_template
 # Source:      NEW -- no existing reference model; designed for text/JSON
-#              protocols such as Mark/MASFAD or HTTP-based protocols.
+#              protocols such as JSON-RPC or HTTP-based protocols.
 # Description: JSON serializer using C++ state machine.
 #              Builds a JSON string representation from Ivy-generated values
 #              instead of binary wire format.
 #
 # Placeholders:
-#   {prot}   - protocol name, lowercase (e.g., "mark", "http", "masfad")
-#   {PROT}   - protocol name, UPPERCASE (e.g., "MARK", "HTTP", "MASFAD")
+#   {prot}   - protocol name, lowercase (e.g., "http", "jsonrpc", "mqtt")
+#   {PROT}   - protocol name, UPPERCASE (e.g., "HTTP", "JSONRPC", "MQTT")
+#
+# Author writes:
+#   (none)
 #
 # Cross-references:
-#   - Pair with: json_deser_template.ivy (deserializer counterpart)
-#   - Used by:   shim_tcp_template.ivy or shim_udp_template.ivy
+#   - Pair with: json_deser_template.ivy.template (deserializer counterpart)
+#   - Used by:   shim_tcp_template.ivy.template or shim_udp_template.ivy.template
 #                via `instance {prot}_packet_serdes : serdes(...)`
 #   - Requires:  ivy_binary_ser_128 base class (output goes to byte buffer,
 #                but we write ASCII/UTF-8 characters)
@@ -26,19 +29,19 @@
 # =============================================================================
 
 # Declare the serializer object (empty Ivy object; implementation is in C++)
-object {prot}_json_ser = {}
+object {prot}_ser = {}
 
 # C++ class forward declaration
 <<< member
 
-    class `{prot}_json_ser`;
+    class `{prot}_ser`;
 
 >>>
 
 # C++ implementation of the JSON serializer
 <<< impl
 
-    class `{prot}_json_ser` : public ivy_binary_ser_128 {
+    class `{prot}_ser` : public ivy_binary_ser_128 {
         // State machine states
         // {prot}_js_init:    before any output
         // {prot}_js_object:  inside a JSON object (emitting key:value pairs)
@@ -70,7 +73,7 @@ object {prot}_json_ser = {}
         }
 
     public:
-        {prot}_json_ser() : state({prot}_js_init), depth(0), need_comma(false) {
+        {prot}_ser() : state({prot}_js_init), depth(0), need_comma(false) {
         }
 
         // set() is called for each scalar value.
@@ -100,7 +103,7 @@ object {prot}_json_ser = {}
             }
             break;
             default:
-                std::cerr << "{PROT}_json_ser: unexpected state in set()\n";
+                std::cerr << "{PROT}_ser (JSON): unexpected state in set()\n";
                 throw deser_err();
             }
         }
@@ -126,7 +129,7 @@ object {prot}_json_ser = {}
                 state = {prot}_js_value;
                 return;
             }
-            std::cerr << "{PROT}_json_ser: open_tag in wrong state\n";
+            std::cerr << "{PROT}_ser (JSON): open_tag in wrong state\n";
             throw deser_err();
         }
 
@@ -156,7 +159,7 @@ object {prot}_json_ser = {}
             state = {prot}_js_object;
         }
 
-        ~{prot}_json_ser() {}
+        ~{prot}_ser() {}
     };
 
 >>>

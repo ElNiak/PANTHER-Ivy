@@ -89,7 +89,7 @@ object max_packet_size = {
 
 object stateless_reset_token = {
     variant this of transport_parameter = struct {  # tag = 6
-        data_8 : ipv6.addr
+        data_8 : reset_token
     }
     instantiate trans_params_ops(this)
 }
@@ -228,4 +228,5 @@ function initial_max_stream_data_bidi_remote_server_0rtt : stream_pos
 function initial_max_data_server_0rtt : stream_pos
 function initial_max_stream_data_bidi_local_server_0rtt : stream_pos
 function initial_max_stream_id_bidi_server_0rtt : stream_id
+function initial_max_stream_id_uni_server_0rtt : stream_id
 function active_connection_id_limit_server_0rtt : stream_pos

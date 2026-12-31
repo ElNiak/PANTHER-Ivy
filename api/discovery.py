@@ -16,11 +16,12 @@ _DEFAULT_VERSION_CONFIGS_DIR = _SUBMODULE_ROOT / "version_configs"
 # Handles both flat and nested structures:
 #   protocol-testing/quic/quic_tests/quic_server_test_stream.ivy
 #   protocol-testing/quic/quic_tests/server_tests/quic_server_test_stream.ivy
+# The subfolders may be of any depth, as list_tests() finds them.
 _STANDARD_PATTERN = re.compile(
     r"(?:^|/)protocol-testing/"
     r"(?P<protocol>[a-z_]+)/"
     r"[a-z_]+_tests/"
-    r"(?:[a-z_]+/)?"
+    r"(?:[a-z_]+/)*"
     r"(?P<test_name>[a-z_0-9]+)\.ivy$"
 )
 # APT: protocol-testing/apt/apt_protocols/{protocol}/{protocol}_tests/[subdirs/]{test_name}.ivy
@@ -28,16 +29,27 @@ _APT_PATTERN = re.compile(
     r"(?:^|/)protocol-testing/apt/apt_protocols/"
     r"(?P<protocol>[a-z_]+)/"
     r"[a-z_]+_tests/"
-    r"(?:[a-z_]+/)?"
+    r"(?:[a-z_]+/)*"
     r"(?P<test_name>[a-z_0-9]+)\.ivy$"
 )
 
 
-def _find_default_version(
+def find_default_version(
     protocol: str,
     version_configs_dir: Optional[Path] = None,
 ) -> Optional[str]:
-    """Find the default version for a protocol from version_configs/."""
+    """Find the version that a protocol has when none is named.
+
+    The tester's configuration asks here too, so both give the same one.
+
+    Args:
+        protocol: The protocol's folder in ``version_configs/``.
+        version_configs_dir: Override for version_configs directory.
+
+    Returns:
+        The name of the first file that starts with "rfc", or else of the first
+        file; None when the protocol has no file.
+    """
     vdir = version_configs_dir or _DEFAULT_VERSION_CONFIGS_DIR
     protocol_dir = vdir / protocol
     if not protocol_dir.is_dir():
@@ -88,7 +100,7 @@ def detect_from_path(
     protocol = match.group("protocol")
     test_name = match.group("test_name")
     role = detect_role(test_name)
-    version = _find_default_version(protocol, version_configs_dir)
+    version = find_default_version(protocol, version_configs_dir)
 
     result: Dict[str, object] = {
         "protocol": protocol,
@@ -138,7 +150,7 @@ def list_tests(
         if not proto_dir.is_dir():
             continue
         proto_name = proto_dir.name
-        proto_version = version or _find_default_version(
+        proto_version = version or find_default_version(
             proto_name, version_configs_dir
         )
 

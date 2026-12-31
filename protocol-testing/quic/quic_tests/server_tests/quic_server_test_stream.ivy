@@ -4,3 +4,43 @@ include quic_server_test
 
 attribute frame.crypto.handle.weight = "5"
 attribute frame.path_response.handle.weight = "5"
+
+# End the test once the tester has handled the server's FIN on every request
+# stream.
+#
+# The client sends one request on each of the streams 4 to 56 and opens no
+# stream from 60 on (`current_stream < 60` in ivy_quic_client_behavior). Once
+# all of them are sent and the server has set FIN on its response on each,
+# the tester is believed to have nothing left to generate (read from stalled
+# runs) and would spin until the run's timeout. The server's frames reach
+# `frame.stream.handle` with `dcid` set to `the_cid`, so
+# `stream_finished(the_cid,s)` holds only once the tester has handled a frame
+# of the server's with FIN on stream s (a FIN that is lost is never seen),
+# never because of the tester's own FIN on a request. FIN is
+# recorded on the frame that carries it, so after loss or reordering earlier
+# bytes of a response may still be in flight when the end is requested. The
+# end request stops the test loop at its next check; the loop then runs
+# `_finalize`, whose checks still grade the run, and the tester prints
+# test_completed.
+
+action request_test_end = {
+    <<<
+    __ivy_request_end();
+    >>>
+}
+
+after frame.stream.handle {
+    if current_stream >= 60 {
+        var all_finished := true;
+        var s : stream_id := 4;
+        while s < 60 {
+            if ~stream_finished(the_cid,s) {
+                all_finished := false
+            };
+            s := s + 4
+        };
+        if all_finished {
+            call request_test_end
+        }
+    }
+}

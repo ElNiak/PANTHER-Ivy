@@ -1,4 +1,10 @@
 
+NOT USABLE YET: the tester never sends the frame that should provoke the error, since
+this file does not export RETIRE_CONNECTION_ID. The error that is meant is that of a
+server with a zero-length identifier, which gets such a frame [rfc9000:19.16]. The
+tester sends NEW_CONNECTION_ID frames instead, and they can be malformed. So a server
+that rightly closes with FRAME_ENCODING_ERROR is called NON_COMPLIANT here.
+
 ```
 include order
 include quic_infer
@@ -45,11 +51,15 @@ require scid = 0;
     }
 }
 
+```
+This test names PROTOCOL_VIOLATION. Its final check also accepts a server that goes on.
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0xa) }
+
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_no_error | is_protocol_violation
     }
 }
 
@@ -100,6 +110,6 @@ export action _finalize = {
 ```
 chris TODO
 ```
-    require conn_total_data(the_cid) > 0;
+    require conn_total_data(the_cid) > 0 | ~is_no_error;
 }
 ```

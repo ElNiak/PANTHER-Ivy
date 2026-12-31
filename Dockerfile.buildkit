@@ -195,6 +195,10 @@ ARG BUILD_MODE
 ARG Z3_SOURCE
 ARG VERSION
 ARG TARGETPLATFORM
+# Re-declared for THIS stage: ARGs do not cross FROM boundaries. Without this
+# the per-architecture Z3 pip version selection below sees an empty
+# $TARGETARCH, silently takes the amd64 branch, and the arm64 fix is a no-op.
+ARG TARGETARCH
 
 ENV VERSION=${VERSION}
 ENV PYTHONPATH="/opt/panther_ivy${PYTHONPATH:+:${PYTHONPATH}}"
@@ -203,7 +207,11 @@ WORKDIR /opt/panther_ivy/
 # Copy application files (order: stable first, volatile last)
 COPY setup.py build_submodules.py pyproject.toml /opt/panther_ivy/
 COPY patches /opt/panther_ivy/patches/
-COPY submodules /opt/panther_ivy/submodules/
+# Copy only the submodules this stage builds (build_submodules.py --skip-z3);
+# the z3-builder stage copies z3.
+COPY submodules/picotls /opt/panther_ivy/submodules/picotls/
+COPY submodules/aiger /opt/panther_ivy/submodules/aiger/
+COPY submodules/abc /opt/panther_ivy/submodules/abc/
 COPY ivy /opt/panther_ivy/ivy/
 COPY lib /opt/panther_ivy/lib/
 
@@ -233,8 +241,36 @@ RUN --mount=type=cache,target=/var/cache/apt,id=toolchain-$TARGETPLATFORM,sharin
 # Build remaining submodules (picotls, aiger, abc) and install.
 # Z3 is already built - use --skip-z3 to skip it.
 # BUILD_MODE passed as env var (not as layer ENV) to avoid invalidating COPY layers.
+# Pick the pip Z3 version per architecture. Measured 2026-09-09 on linux/arm64:
+#
+#   4.13.4.0  DOES ship an aarch64 wheel, but it is manylinux_2_34 (glibc >=
+#             2.34) and this base is Ubuntu 20.04 / glibc 2.31 -- so pip finds
+#             no COMPATIBLE wheel, falls back to the sdist, and the source
+#             build dies with
+#             "c++: error: unrecognized command line option '-std=c++20'"
+#   4.13.0.0  same manylinux_2_34 aarch64 wheel; fails one step later, at load
+#             time -> "version `GLIBC_2.34' not found"
+#   4.12.2.0  newest aarch64 wheel that LOADS on glibc 2.31 AND ships include/,
+#             which the Z3_SOURCE=pip branch below needs for C++ compilation
+#
+# Do NOT "fix" this by finding a newer version that has an aarch64 wheel -- both
+# rejected versions have one. The wheel must also be manylinux_2_31 or older.
+#
+# amd64 keeps 4.13.4.0 exactly as before, and is unaffected by the glibc floor:
+# its wheel is manylinux_2_17_x86_64.manylinux2014_x86_64 (glibc >= 2.17), which
+# 2.31 satisfies. This only unblocks arm64, where the
+# Z3_SOURCE=local fallback (4.7.1) segfaults in smt::mam_impl::insert during
+# Z3_solver_push -- killing every Ivy tester run before its first generation.
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+        echo "4.12.2.0" > /tmp/z3_pip_version; \
+    else \
+        echo "4.13.4.0" > /tmp/z3_pip_version; \
+    fi && \
+    echo "Z3 pip version for ${TARGETARCH:-unknown}: $(cat /tmp/z3_pip_version)"
+
 # NOTE: When Z3_SOURCE=local, both Python bindings and C++ test binaries
-#   use Z3 4.7.1 from the submodule. When Z3_SOURCE=pip, Python uses 4.13.4.0.
+#   use Z3 4.7.1 from the submodule. When Z3_SOURCE=pip, Python uses the
+#   architecture-appropriate version selected just above.
 RUN --mount=type=cache,target=/root/.cache/pip,id=pip-build-${TARGETPLATFORM} \
     --mount=type=cache,target=/tmp/python-build-${TARGETPLATFORM},id=pybuild-${TARGETPLATFORM} \
     BUILD_MODE=${BUILD_MODE} python3.10 build_submodules.py --skip-z3 && \
@@ -248,7 +284,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,id=pip-build-${TARGETPLATFORM} \
         sudo python3.10 -m pip install /tmp/z3-pkg/ && \
         rm -rf /tmp/z3-pkg ; \
     else \
-        sudo python3.10 -m pip install z3-solver==4.13.4.0 && \
+        sudo python3.10 -m pip install z3-solver==$(cat /tmp/z3_pip_version) && \
         # Copy pip z3-solver's C++ headers and shared library to where \
         # ivy_to_cpp.py's get_lib_dirs() expects them (ivy/include/, ivy/lib/). \
         Z3_PKG_DIR=$(python3.10 -c "import z3; import os; print(os.path.dirname(os.path.abspath(z3.__file__)))") && \
@@ -289,9 +325,9 @@ RUN --mount=type=cache,target=/root/.cache/pip,id=pip-build-${TARGETPLATFORM} \
         if [ -f ivy/lib/libz3.so ] || ls ivy/lib/libz3* >/dev/null 2>&1; then \
             echo "/opt/panther_ivy/ivy/lib" | sudo tee /etc/ld.so.conf.d/panther-z3.conf && \
             sudo ldconfig && \
-            echo "Z3_SOURCE=pip: Python=4.13.4.0, C++ headers+lib copied to ivy/{include,lib}"; \
+            echo "Z3_SOURCE=pip: Python=$(cat /tmp/z3_pip_version), C++ headers+lib copied to ivy/{include,lib}"; \
         else \
-            echo "Z3_SOURCE=pip: Python=4.13.4.0 (pip z3-solver, no C++ artifacts copied)"; \
+            echo "Z3_SOURCE=pip: Python=$(cat /tmp/z3_pip_version) (pip z3-solver, no C++ artifacts copied)"; \
         fi; \
     fi
 

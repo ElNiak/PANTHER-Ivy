@@ -146,7 +146,7 @@ after init {
 after quic_app_send_event {
     # call show_quic_app_send_event(data);
     var send_end := pos + data.end;
-    require ~(send_end > stream_app_data_end(dcid,s) & stream_app_data_finished(dcid,s));  # [4]
+    require ~(send_end > stream_app_data_end(dcid,s) & stream_app_data_finished(dcid,s));  # [4, rfc9000:4.5:no_data_beyond_final_size]
     var end := stream_app_data(dcid,s).end;
     if end < send_end {
         end := send_end

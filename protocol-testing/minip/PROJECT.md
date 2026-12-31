@@ -2,12 +2,12 @@
 protocol: minip
 version: unknown
 mode: idle
-phase: 0
+phase: '0'
 journal_pointer: .panther-ivy/workflow-journal.yaml#null
 last_verify:
-  status: NOT_RUN
-  timestamp: null
-  isolate: null
+  status: INCOMPLETE
+  timestamp: '2026-09-10T12:43:43.821159+00:00'
+  isolate: '*'
 rfc_sections_covered: []
 open_counterexamples: []
 last_iut_run: null

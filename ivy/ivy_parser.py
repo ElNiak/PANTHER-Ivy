@@ -3084,9 +3084,8 @@ def p_error(token):
     raise iu.ErrorList(error_list)
 
 # Build the parsers
-import os
-tabdir = os.path.dirname(os.path.abspath(__file__))
-parser = yacc.yacc(start='top',tabmodule='ivy_parsetab',errorlog=yacc.NullLogger(),outputdir=tabdir,debug=None)
+import sys
+parser = iu.build_parser(sys.modules[__name__], 'ivy_parsetab', start='top')
 #parser = yacc.yacc(start='top',tabmodule='ivy_parsetab',outputdir=tabdir,debug=None)
 #parser = yacc.yacc(start='top',tabmodule='ivy_parsetab')
 # formula_parser = yacc.yacc(start = 'fmla', tabmodule='ivy_formulatab')

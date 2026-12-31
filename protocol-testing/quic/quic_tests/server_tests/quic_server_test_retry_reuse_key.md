@@ -1,4 +1,25 @@
 
+Two clients connect to one server. Each sends the stored token: the one kept with
+the model, or a newer one that a server has given since. "Clients MAY use tokens
+obtained on one connection for any connection attempt using the same version."
+[rfc9000:8.1.3]
+
+A pass shows that the server answers both clients. It does not show that the
+server took the token: a server that ignores tokens passes too.
+
+The run ends without a result, and names the cause, in three cases:
+- The tester has no stored token to send.
+- The server sends a Retry packet, which it may do when it does not take the token:
+  "If the token is invalid, then the server SHOULD proceed as if the client did
+  not have a validated address, including potentially sending a Retry packet."
+  [rfc9000:8.1.3]
+- The steps are used up, or the server closes a connection without an error, before
+  both clients have a full answer. No sentence of the standard asks for one.
+
+When the time limit comes first, the run ends without a result too, but names no
+cause. A client that gets no answer usually leads there, because the tester makes
+hardly any steps after its last request. Give this test at least 200 seconds.
+
 ```
 include order
 include quic_infer
@@ -173,7 +194,15 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {
 require (pkt.ptype = quic_packet_type.initial & src = client.ep -> pkt.dst_cid = server_cid) & (pkt.ptype = quic_packet_type.initial & src = second_client.ep -> pkt.dst_cid = server_cid_alt);
 ```
         require (pkt.ptype = quic_packet_type.initial & pkt.dst_cid = server_cid -> src = client.ep) & (pkt.ptype = quic_packet_type.initial &  pkt.dst_cid = server_cid_alt -> src = second_client.ep);
-        require (src = client.ep <-> pkt.dst_cid = connected_to(the_cid)) | (src = second_client.ep <-> pkt.dst_cid = connected_to(the_cid_alt));
+```
+Each connection keeps its client's port, whichever of the server's IDs it
+uses. The tester also picks the keys of a packet by its port.
+```
+        var peer := pkt.dst_cid;
+        if cid_mapped(peer) {
+            peer := cid_to_aid(peer);
+        };
+        require connected(peer) -> (src = client.ep <-> connected_to(peer) = the_cid);
 
 ```
 if src = second_client.ep {
@@ -198,6 +227,9 @@ require pkt.token = retry_token_recv;
 if src = second_client.ep {
 ```
                 var expected_token := tls_api.upper.get_old_new_token; ## TODO RETRY token ??
+                if expected_token.end = 0 {
+                    call end_without_token;
+                };
                 pkt.token := expected_token;
 ```
 } else {
@@ -223,6 +255,18 @@ require pkt.long -> pkt.pversion = 0xff00001e  #version 30
     };
 }
 import action show_token_retry(v:stream_data)
+
+```
+Without a stored token this test has nothing to try on the server. It then says so
+and stops before its first packet: the server is not to blame.
+
+```
+action end_without_token = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester has no stored token to send)" << std::endl;
+    exit(0);
+    >>>
+}
 
 ```
 The protocol specification describes all the events occurring the
@@ -399,9 +443,7 @@ before frame.stream_data_blocked.handle(f:frame.stream_data_blocked,scid:cid,dci
 }
 
 ```
-Generate max_data frames only for the environment process(es). Here, for
-non-generated frames, we check that the max_data value doesn't decrease.
-This is not forbidden, but it seems like a good thing to check.
+Generate max_data frames only for the environment process(es).
 
 ```
 before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
@@ -410,7 +452,8 @@ before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos); #TODO
+        # A lower limit than before is accepted: "it is not an error to advertise a
+        # smaller limit, but the smaller limit has no effect." [rfc9000:4.1]
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 ```
@@ -495,17 +538,77 @@ attribute frame.path_response.handle.weight = "5"
 ```
 Final check
 
-When the test is complete, the tester calls the special action `_finalize`.
-We use this action to make some heuristic checks, for example that some
-data was actually received from the server. We can add advice to this
-action with additional checks.
+When the test is complete, the tester calls the special action `_finalize`. It
+is also called when the server closes a connection without an error. A server need
+not answer, so a client without a full answer gives no result, and no blame.
 
 ```
 export action _finalize = {
+    if ~client_answered(the_cid) | ~client_answered(the_cid_alt) {
+        call end_without_answers;
+    }
+}
+
 ```
-chris TODO
+A client has its answer when the server has set FIN on the stream of one of that
+client's requests. FIN is recorded on the frame that carries it, so after loss or
+reordering earlier bytes of the answer may still be in flight when the run ends.
+
+This is a relation because Ivy cannot unroll a loop over the streams in an action
+that `frame.connection_close.handle` calls.
+
 ```
-    require conn_total_data(the_cid) > 0;
-    require conn_total_data(the_cid_alt) > 0;
+relation client_answered(C:cid)
+
+after init {
+    client_answered(C) := false;
+}
+
+```
+`stream_seen(dcid,f.id)` holds once the client sent a frame on that stream, and the
+clients send stream frames for their requests only. The requests have FIN too, but
+they go to the server's IDs.
+
+```
+after frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {
+    if f.fin & stream_seen(dcid,f.id) {
+        client_answered(dcid) := true;
+    };
+    if client_answered(the_cid) & client_answered(the_cid_alt) {
+        call request_test_end;
+    }
+}
+
+```
+The test has no other end: after its last request it has nothing left to send, and
+it would try in vain until the time limit.
+
+```
+action request_test_end = {
+    <<<
+    __ivy_request_end();
+    >>>
+}
+
+action end_without_answers = {
+    <<<
+    __ivy_out << "test_inconclusive(the server closed a connection, or the steps ran out, before both clients had a full answer)" << std::endl;
+    exit(0);
+    >>>
+}
+
+```
+This stands before the checks of a Retry packet, which know the first client only.
+
+```
+before tls_client_retry_response(src:ip.endpoint,dst:ip.endpoint,ppkt:stream_data) {
+    call end_on_retry;
+}
+
+action end_on_retry = {
+    <<<
+    __ivy_out << "test_inconclusive(the server answered the stored token with a Retry)" << std::endl;
+    exit(0);
+    >>>
 }
 ```

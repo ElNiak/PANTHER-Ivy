@@ -99,6 +99,7 @@ after init {
 # for client test
 relation zero_rtt_client_test
 relation zero_rtt_server_test # TODO should be parameters
+relation early_data_refused # set by the test that sends the early data
 
 # for server tests
 function nclients : stream_pos
@@ -132,6 +133,7 @@ relation negocation_of_version_initiated(E:ip.endpoint)
 after init {
     zero_rtt_client_test := false;
     zero_rtt_server_test := false;
+    early_data_refused := false;
     allowed_migration          := true;
     allowed_multiple_migration := false;
 
@@ -268,6 +270,8 @@ import action padding_packet_event(host:endpoint_id,src:ip.endpoint,dst:ip.endpo
 
 # This received packets that are undecryptable
 import action undecryptable_packet_event(host:endpoint_id,src:ip.endpoint,dst:ip.endpoint,pkt:stream_data)
+# and ends the run when one of them is a stateless reset
+include quic_stateless_reset
 import action on_purpose_lost_packet_event(host:endpoint_id,src:ip.endpoint,pkt:prot.arr)
 
 import action undefined_host_error(host:endpoint_id, s:net.socket, src:ip.endpoint)
@@ -917,9 +921,10 @@ instance replayed_pkt_serdes_0rtt : serdes(replayed_quic_packet_0rtt,stream_data
 
 action cid_to_bytes(c:cid,len:cid_length) returns(res:stream_data) = {
     <<<
+    std::vector<unsigned char> cid_bytes = quic_cid_to_bytes(c.val, len);
     res.resize(len);
     for (unsigned i = 0; i < len; i++) {
-        res[len-i-1] = 0xff & (c.val >> (i * 8));
+        res[i] = cid_bytes[i];
     }
     >>>
 }
@@ -1018,9 +1023,7 @@ action lo_byte_pos(x:stream_pos) returns (res:byte) = {
 
 action bytes_to_cid(bytes:stream_data) returns (val:cid) = {
     <<<
-    val.val = 0;
-    for (unsigned i = 0; i < bytes.size(); i++)
-        val.val = (val.val << 8) + bytes[i];
+    val.val = quic_cid_from_bytes(bytes);
     >>>
 }
 

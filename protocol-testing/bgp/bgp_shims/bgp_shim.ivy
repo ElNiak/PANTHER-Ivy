@@ -29,7 +29,6 @@ include ivy_bgp_speaker_behavior
 include bgp_locale
 
 include bgp_type
-include bgp_community
 include bgp_header_message
 include bgp_keepalive_message
 include bgp_notification_message
@@ -110,12 +109,20 @@ function header_payload : stream_data
 function header_length  : stream_pos
 function header_type    : bgp_message_type
 
+# isup/getsock/pend are deliberately left uninitialised — see the note above their
+# declarations: their ip.addr key is bv[32], so an explicit init enumerates 4B values.
+after init {
+    header_payload := stream_data.empty;
+    header_length  := 0;
+    header_type    := bgp_message_type.not_a_mess;
+}
+
 # Auto-send: wrap payload in BGP header, serialize, send on wire, reset state.
 # Called from each specific message event's after-block to make generation atomic
 # (one event = one message on the wire, no separate header event needed).
 action send_wrapped_message(src:bgp_id, dst:bgp_id) = {
     var hdr : bgp_header_message;
-    hdr.marker := 0xffffffffffffffff;
+    hdr.marker := marker_all_ones;
     hdr.bgp_type := header_type;
     hdr.length := header_length;
     hdr.payload := header_payload;
@@ -126,18 +133,6 @@ action send_wrapped_message(src:bgp_id, dst:bgp_id) = {
     header_payload := stream_data.empty;
     header_length  := 0;
     call send_bgp_header_message(src,dst,hdr);
-}
-
-after bgp_header_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message){
-    if _generating {
-        var spkt := bgp_message_serdes.to_bytes(bgp_message);
-        var pkts := bm.arr.empty;
-        pkts := pkts.append(spkt);
-        var ok := net.send_tcp(endpoint_to_pid(src),endpoint_to_socket(src),endpoint_to_pid(dst),pkts);
-        header_payload := stream_data.empty;
-        header_length  := 0;
-        call send_bgp_header_message(src,dst,bgp_message);
-    }
 }
 
 import action send_bgp_header_message(src:bgp_id,dst:bgp_id,bgp_message:bgp_header_message)

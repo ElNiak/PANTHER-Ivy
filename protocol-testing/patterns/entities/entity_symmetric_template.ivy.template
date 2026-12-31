@@ -3,43 +3,51 @@
 # =============================================================================
 # Pattern:     entity_symmetric_template
 # Source:      BGP bgp_speaker.ivy + ivy_bgp_speaker.ivy
-# Description: Symmetric single-role entity with unified behavior.
-#              Both the Ivy instance and the implementation instance use
-#              the same module definition. Differences are expressed through
-#              parameterization (address, id, AS number, etc.) rather than
-#              separate role modules.
+# Description: Symmetric single-role entity with unified behavior, and its two
+#              instances: the Ivy tester's and the implementation under test's.
+#              Both instances use the same module definition. Differences are
+#              expressed through parameterization (address, id, AS number,
+#              etc.) rather than separate role modules.
 #
 # Placeholders:
 #   {prot}           - protocol name, lowercase (e.g., "bgp", "ospf")
-#   {PROT}           - protocol name, UPPERCASE
 #   {role}           - role name (e.g., "speaker", "peer", "node")
 #   {id_type}        - identifier type (e.g., "bgp_id", "ospf_id")
-#   {messages_mod}   - messages module instance (e.g., "bm")
 #   {variant_name}   - top-level message name (e.g., "header_message")
 #
+# Author writes:
+#   socket_endpoint  - action (s:net.socket) returns ({id_type}): the peer a socket reaches
+#
 # Cross-references:
-#   - Used by:      shim_tcp_template.ivy (behavior called from recv handler)
+#   - Used by:      shim_tcp_template.ivy.template (the network's hosts and
+#                   parameters; behavior called from the receive handler)
 #   - Depends on:   serdes instance for deserialization
-#   - Instantiated: in a separate file (ivy_{prot}_{role}.ivy)
-#     e.g., `instance {prot}_ivy_instance  : {prot}_{role}.{role}(addr, id, as)`
-#     e.g., `instance {prot}_impl_instance : {prot}_{role}.{role}(addr, id, as)`
+#   - Instantiated: at this file's end, once for the Ivy tester and once for
+#                   the implementation under test
 #
 # Decision points:
 #   1. Module parameters: what distinguishes instances (address, id, role-config)
-#   2. Behavior logic: how received packets are processed (same for both sides)
+#   2. Behavior logic: how received packets are processed
 #   3. Per-instance state: individual variables maintained by each instance
 # =============================================================================
 
 
-# --- Include protocol types ---
-# include {prot}_type
-
-
 # --- Endpoint identifier enum ---
-# For symmetric protocols, there is typically one role name.
+# The network's hosts: the Ivy tester's endpoint and the implementation's.
 object endpoint_id = {
-    type this = {{role}}
+    type this = {ivy_{role}, impl_{role}}
 }
+
+
+# --- Role parameters ---
+# Each instance's address and id; both ends listen and connect on one port.
+# The ids take no default: a test run passes both.
+# TODO: set the addresses, port and ids of your test environment
+parameter ivy_{role}_addr  : ip.addr = 0x7f000001
+parameter ivy_{role}_id    : {id_type}
+parameter impl_{role}_addr : ip.addr = 0x7f000002
+parameter impl_{role}_id   : {id_type}
+parameter {role}_port      : ip.port = 4443
 
 
 # --- Entity object with role module ---
@@ -62,9 +70,9 @@ object {prot}_{role} = {
         # individual config_val : some_type
 
         after init {
-            ep.protocol := ip.tcp;   # TODO: change to ip.udp for UDP protocols
+            ep.protocol := ip.tcp;
             ep.addr := address;
-            ep.port := 179;          # TODO: set protocol default port
+            ep.port := {role}_port;
             {prot}id := id;
             # config_val := initial_value;
 
@@ -80,8 +88,9 @@ object {prot}_{role} = {
         }
 
         # Behavior: called when this entity receives data on a TCP connection.
-        # The same logic runs for both the Ivy instance and the impl instance.
-        action behavior(s:net.socket, src:{id_type}, pkts:{messages_mod}.arr) = {
+        # The shim's receive handler calls it on the Ivy instance only; the
+        # implementation under test has no model-side behavior.
+        action behavior(s:net.socket, src:{id_type}, pkts:{prot}m.arr) = {
             var dst := socket_endpoint(s);
             var idx := pkts.begin;
             while idx < pkts.end {
@@ -106,24 +115,9 @@ object {prot}_{role} = {
 }
 
 
-# =============================================================================
-# Instance file pattern (typically in a separate file: ivy_{prot}_{role}.ivy)
-#
-# This file instantiates the entity module with concrete parameters for
-# both the Ivy tester and the implementation under test.
-#
-# include {prot}_shim
-#
-# # Network parameters (overridable via command line)
-# parameter {role}_addr      : ip.addr = 0x0a000001
-# parameter {role}_id        : {id_type} = 0x0a000001
-#
-# parameter {role}_impl_addr : ip.addr = 0x0a000003
-# parameter {role}_impl_id   : {id_type} = 0x0a000003
-#
-# # Instantiate Ivy-side entity (the formal model / test generator)
-# instance {prot}_ivy_instance  : {prot}_{role}.{role}({role}_addr, {role}_id)
-#
-# # Instantiate impl-side entity (represents the implementation under test)
-# instance {prot}_impl_instance : {prot}_{role}.{role}({role}_impl_addr, {role}_impl_id)
-# =============================================================================
+# --- Role instances ---
+# Instantiate Ivy-side entity (the formal model / test generator)
+instance {prot}_ivy_instance  : {prot}_{role}.{role}(ivy_{role}_addr, ivy_{role}_id)
+
+# Instantiate impl-side entity (represents the implementation under test)
+instance {prot}_impl_instance : {prot}_{role}.{role}(impl_{role}_addr, impl_{role}_id)

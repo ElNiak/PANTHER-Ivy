@@ -6,20 +6,29 @@
 #       its BGP Identifier to an IP address assigned to that BGP speaker.
 #       The value of the BGP Identifier is determined upon startup and is
 #       the same for every local interface and BGP peer. [rfc4271:1.1]
-# bv[32] grounds the < ordering used by collision_detect at bgp_fsm.ivy:112
-# for §6.8.2 higher-ID-wins arbitration.
+#       [rfc4271:4.2:bgp_id] states the same field semantics in the OPEN layout.
+# §6.8.2 higher-ID-wins arbitration compares the 4-octet Identifiers as
+# integers. That comparison is grounded in `bgp_id_num`, declared beside
+# net_ep_to_addr in bgp_entities/ivy_bgp_speaker_behavior.ivy (this file has no
+# includes, so ip.addr is not in scope here) and used by collision_detect in
+# bgp_stack/bgp_fsm.ivy.
+#
+# bgp_id stays UNINTERPRETED deliberately. `interpret bgp_id -> bv[32]` would
+# make the compiler emit 4B-iteration loops for unbound assignments such as
+# `conn_state(C, D) := connect`; uninterpreted sorts compile to lazy hash_thunks
+# with no enumeration.
+# NOTE: that `conn_state(C, D)` is the HISTORICAL 2-ary form, quoted here only
+# because it is the assignment the bv[32] catastrophe was measured on. The
+# current declaration is 3-ary -- `conn_state(C, D, I:conn_inst)` in
+# bgp_stack/bgp_fsm.ivy -- so do not read this line as the live signature.
+#
+# This type previously carried an uninterpreted `bgp_id_lt` relation with
+# total-order axioms. Those made every Z3 generator diverge: bgp_id maps to an
+# infinite Z3 Int sort, and totality of an uninterpreted relation over an
+# infinite domain sends MBQI into unbounded instantiation. Measured on the exact
+# generated assertion: >25 s with no answer, against 0.01 s once totality is
+# dropped. No BGP tester reached __init between 2026-04-28 and 2026-08-28.
 type bgp_id
-
-# §6.8.2 higher-ID-wins arbitration needs a total order on bgp_id without
-# concrete enumeration: `interpret bgp_id -> bv[32]` would force the Ivy
-# compiler to emit 4B-iteration loops over the bv[32] domain in the C++
-# test driver. Instead, declare a relation with total-order axioms — Z3
-# reasons symbolically over the 3 concrete instances (B, C, A) used at
-# runtime, no enumeration loops emitted.
-relation bgp_id_lt(X:bgp_id, Y:bgp_id)
-axiom forall X:bgp_id. ~bgp_id_lt(X, X)
-axiom forall X:bgp_id, Y:bgp_id. bgp_id_lt(X, Y) | bgp_id_lt(Y, X) | X = Y
-axiom forall X:bgp_id, Y:bgp_id, Z:bgp_id. bgp_id_lt(X, Y) & bgp_id_lt(Y, Z) -> bgp_id_lt(X, Z)
 
 # The type `version` represents a protocol version as a 8-bit unsigned number.
 
@@ -42,9 +51,33 @@ interpret marker_id -> longbv[1][16][16]
 type segmenttype
 interpret segmenttype -> bv[8]
 
+# ConnectRetryCounter [rfc4271:8.2.1]. RFC 4271 sets no upper bound; 8 bits is
+# ample for one test run and keeps the solver domain narrow. bv[4] would wrap to
+# zero within the 100 internal iterations a test performs.
+type retry_count
+interpret retry_count -> bv[8]
+
 # iBGP (same AS) vs eBGP (different AS) peering [rfc4271:5.1.2]
 object peer_type = {
     type this = {ibgp, ebgp}
+}
+
+# Connection instance within one (local, remote) pair [rfc4271:6.8].
+# A collision is two parallel connections between the SAME pair, so the pair key
+# alone cannot name them. Two values only: a finite enum costs x2 in the generator,
+# while an unbounded_sequence or bv[n] index would reintroduce the 4B-iteration init
+# loop documented on `type bgp_id` above.
+#
+# Declared HERE rather than in bgp_stack/bgp_fsm.ivy on purpose: both
+# bgp_stack/bgp_open_message.ivy and the shim-free control harness
+# bgp_tests/verification/bgp_verify_error_queue.ivy must see this sort, and
+# neither can see bgp_fsm -- open_message's only include is bgp_optional_params,
+# and the control deliberately excludes bgp_fsm because bgp_fsm mixes into
+# net.connected/net.accept while the control instantiates no network module.
+# Both closures include bgp_type ahead of bgp_open_message
+# (bgp_shims/bgp_shim.ivy:31 before :38; bgp_verify_error_queue.ivy:55 before :79).
+object conn_inst = {
+    type this = {existing, incoming}
 }
 
 

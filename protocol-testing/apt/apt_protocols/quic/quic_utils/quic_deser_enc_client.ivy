@@ -189,7 +189,7 @@ object quic_deser_enc_client = {}
                 } else {
                     dcil = dcid_h_client; //dcil_long
                 }
-		        getn(res,(dcil));
+		        quic_read_cid(*this,res,dcil);
                 std::cerr << "dstID res " << res << "\n";
                 state = quic_s_scid;
             }
@@ -210,7 +210,7 @@ object quic_deser_enc_client = {}
                 } else {
                     scil = 0;
                 }
-                getn(res,scil);
+                quic_read_cid(*this,res,scil);
                 std::cerr << "sourceID res " << res << "\n";
 
                 /*if(scil != 8) { //tricks

@@ -1,0 +1,143 @@
+#lang ivy1.7
+
+# The tests that give a peer more connection IDs than it takes include this file.
+#
+# The tester makes well-formed NEW_CONNECTION_ID frames only: an ID of 8 bytes that it has
+# not used, the next sequence number, and nothing to retire. The shared rules give each
+# frame a new reset token. So the number of IDs is the only thing that a peer can object
+# to: "After processing a NEW_CONNECTION_ID frame and adding and retiring active connection
+# IDs, if the number of active connection IDs exceeds the value advertised in its
+# active_connection_id_limit transport parameter, an endpoint MUST close the connection with
+# an error of type CONNECTION_ID_LIMIT_ERROR." [rfc9000:5.1.1]
+#
+# After the peer's close it gives none: a peer that had room then did nothing wrong.
+
+before quic_frame.new_connection_id.handle(f:quic_frame.new_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num, src:ip.endpoint) {
+    if _generating {
+        require ~connection_closed;
+        require client.ep.addr ~= 0;
+        require scid = the_cid;
+        require f.length = 8;
+        require f.retire_prior_to = 0;
+        f.seq_num := last_cid_seq(scid) + 0x1;
+        var cid_bytes := random_stream_data(0x10,0xfffff,8);
+        f.scid := bytes_to_cid(cid_bytes);
+    }
+}
+
+# A peer may retire an ID of its own accord, and then has room for one more. A frame that
+# it sends again retires nothing.
+
+var ids_retired : stream_pos
+
+after init {
+    ids_retired := 0;
+}
+
+after quic_frame.retire_connection_id.handle(f:quic_frame.retire_connection_id,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num, src:ip.endpoint) {
+    if ~_generating & count_rcid_frame(f.seq_num) = 1 {
+        ids_retired := ids_retired + 1;
+    }
+}
+
+# `num_conn` has the ID of the handshake and one for each frame that the tester made.
+# "This value includes the connection ID received during the handshake, that received in
+# the preferred_address transport parameter, and those received in NEW_CONNECTION_ID
+# frames. ... If this transport parameter is absent, a default of 2 is assumed."
+# [rfc9000:18.2]
+#
+# It also has the frames that the peer has not read yet. So a close that comes too early
+# can pass when such frames are still on their way.
+
+action ids_that_the_peer_takes returns (count:stream_pos) = {
+    var peer := connected_to(the_cid);
+    count := active_connection_id_limit.value(trans_params(peer)).stream_pos_32
+             if active_connection_id_limit.is_set(trans_params(peer)) else 2;
+    count := count + ids_retired;
+}
+
+action gave_too_many_ids returns (yes:bool) = {
+    yes := num_conn(connected_to(the_cid)) > ids_that_the_peer_takes;
+}
+
+# The run may end before the peer has read the frame, and then no error is missing. "A
+# packet MUST NOT be acknowledged until packet protection has been successfully removed
+# and all frames contained in the packet have been processed." [rfc9000:13.1] So the peer
+# is to blame only once it acknowledged the packets with more IDs than it takes. One
+# that closes rightly need not acknowledge the last of them before its close.
+#
+# When the run ends too early, a right peer can still be blamed for a missing error:
+# - It retires an ID and so has room for one more, its packet with RETIRE_CONNECTION_ID is
+#   lost, and it rightly acknowledges the next ID. The run ends before the tester knows of
+#   the room. This is reasoned; 60 runs did not show it.
+# - It acknowledges the last of the IDs in one packet and closes in the next one, and the
+#   run ends between the two. This is reasoned and was not run.
+#
+# An ID that is sent again counts with its last packet.
+
+function packet_with_id(C:cid,S:cid_seq) : pkt_num
+relation id_was_sent(C:cid,S:cid_seq)
+
+after init {
+    id_was_sent(C,S) := false;
+}
+
+after packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
+    if _generating & pkt.ptype = quic_packet_type.one_rtt {
+        call note_the_ids(pkt.payload,pkt.seq_num)
+    }
+}
+
+action note_the_ids(payload:quic_frame.arr,number:pkt_num) = {
+    var idx := payload.begin;
+    while idx < payload.end {
+        var f := payload.value(idx);
+        if some(given:quic_frame.new_connection_id) f *> given {
+            packet_with_id(the_cid,given.seq_num) := number;
+            id_was_sent(the_cid,given.seq_num) := true;
+        };
+        idx := idx.next
+    }
+}
+
+# The compiler needs this for the loop, as the tests give it for packet numbers.
+
+attribute cid_seq.cardinality = 1
+
+action peer_read_too_many_ids returns (yes:bool) = {
+    # The ID of the handshake has the number 0, and the peer has it from the start.
+    var count : stream_pos := 1;
+    var id : cid_seq := 1;
+    while id <= last_cid_seq(the_cid) {
+        if id_was_sent(the_cid,id) &
+           acked_pkt(the_cid,quic_packet_type.one_rtt,packet_with_id(the_cid,id)) {
+            count := count + 1
+        };
+        id := id + 1
+    };
+    yes := count > ids_that_the_peer_takes;
+}
+
+# The tests call this from `_finalize`. A peer that still has room did nothing wrong, and
+# neither did one that has not read the last ID yet.
+
+action say_when_ids_were_missing = {
+    if is_no_error & ~gave_too_many_ids {
+        call say_ids_were_missing
+    };
+    if is_no_error & gave_too_many_ids & ~peer_read_too_many_ids {
+        call say_ids_were_not_read
+    }
+}
+
+action say_ids_were_missing = {
+    <<<
+    __ivy_out << "test_inconclusive(the tester did not give more connection IDs than the peer takes)" << std::endl;
+    >>>
+}
+
+action say_ids_were_not_read = {
+    <<<
+    __ivy_out << "test_inconclusive(the peer did not acknowledge more connection IDs than it takes)" << std::endl;
+    >>>
+}

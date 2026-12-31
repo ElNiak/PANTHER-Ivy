@@ -1,4 +1,10 @@
 
+"An endpoint MUST treat the following as a connection error of type
+TRANSPORT_PARAMETER_ERROR or PROTOCOL_VIOLATION: ... a mismatch between values received
+from a peer in these transport parameters and the value sent in the corresponding
+Destination or Source Connection ID fields of Initial packets." [rfc9000:7.3] The next
+number is never the same bytes, whatever the length of the identifier.
+
 ```
 action make_transport_parameters returns (tp:quic_transport_parameters) = {
     var imsdbl : initial_max_stream_data_bidi_local;
@@ -29,13 +35,13 @@ Remove the following to test this client behavior.
 if client_non_zero_scil {
 ```
     var icid : initial_source_connection_id; #update v29
-    icid.scid := the_cid+1;
+    icid.scid := inc_cid(the_cid,1); # not match
     tp.transport_parameters := tp.transport_parameters.append(icid);
 ```
 };
 ```
     var odci : original_destination_connection_id; #update v29
-    odci.dcid := client_initial_dcid+1;
+    odci.dcid := inc_cid(client_initial_dcid,1); # not match
     tp.transport_parameters := tp.transport_parameters.append(odci);
 
     var max_streams_uni : initial_max_stream_id_uni; #TODO update v29

@@ -4,9 +4,17 @@ Ivy is packaged as a python "wheel".
 
 ## Building and uploading a wheel
 
-1. Install Ivy as usual (see `doc/INSTALL.md`)
+1. Clone this repository with its submodules, install the system packages that
+   `doc/install.md` lists, and run `pip install build wheel setuptools` and
+   `python build_submodules.py`. With CMake 4 or later, set the environment
+   variable `CMAKE_POLICY_VERSION_MINIMUM` to `3.5` first
 
-2. Set the version nummber in `setup.py`
+2. Set the version number with `python scripts/bump_version.py <version>`. It
+   changes `pyproject.toml`, commits the change and makes the tag `v<version>`.
+   Pushing such a tag starts the workflow `.github/workflows/publish.yml`, which
+   builds a source package and a pure-Python wheel with `python -m build` and
+   uploads them to PyPI. Wheels for one platform come from the workflow
+   `build-publish.yml`, which is started by hand, or from steps 3 and 4.
 
 3. Build a wheel like this:
 
@@ -33,13 +41,3 @@ Ivy is packaged as a python "wheel".
 
         $ pip install twine
         $ twine upload dist/*
-
-## Debian/Ubuntu
-
-It is also possible to build a debian package, though this is
-obsolete.
-
-1. Rename this directory to panther-ms-ivy-X.Y where X.Y is the version number
-2. Edit the files in debian/ to reflect the current version number
-3. Run 'make builddeb'
-4. The .deb file appears in the parent directory

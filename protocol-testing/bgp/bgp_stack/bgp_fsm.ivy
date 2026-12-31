@@ -9,13 +9,62 @@ object bgp_connection_state = {
 }
 
 # Per-connection state, keyed by (local, remote) bgp_id pair [rfc4271:8.2.1]
-# Generalized from conn_state(C:bgp_id) to support RFC 4271 §6.8 collision
-# detection (Scenario 1: OpenConfirm with multiple peers; Scenario 2:
-# Established collision handled ephemerally inside collision_detect action).
-function conn_state(C:bgp_id, D:bgp_id) : bgp_connection_state
+# Generalized from conn_state(C:bgp_id) for RFC 4271 §6.8 collision detection.
+# Only the OpenConfirm collision is modelled (collision_detect /
+# collision_resolved below). The Established collision (§6.8.4) is NOT: nothing
+# closes the new connection or arms its Cease -- see the `prior = established`
+# branch of `after bgp_open_message_event`.
+# Widened to 3-ary for [rfc4271:6.8]: a connection collision is two parallel
+# connections between the SAME (local, remote) pair, so the pair key alone cannot
+# name them. `conn_inst` (bgp_utils/bgp_type.ivy) indexes the two legs:
+# `existing` is the connection every pre-6.8 code site means, `incoming` is the
+# second leg a collision creates. Every site that predates this widening reads
+# `conn_inst.existing`, so the widening is behaviour-preserving.
+function conn_state(C:bgp_id, D:bgp_id, I:conn_inst) : bgp_connection_state
 
+# §6.8 collision witnesses [rfc4271:6.8]. Argument-less deliberately: a latch
+# needs no instance derivation (bgp_notification_message_event carries no
+# conn_inst, so a 3-ary received_cease(C,D,I) had nothing to derive I from), it
+# cannot be falsified by a later teardown, and a test's `_finalize` can read it
+# without naming a cell.
+#
+#   collision_fired       -- set unconditionally in collision_resolved, so it is
+#                            false exactly when the §6.8 resolution never ran.
+#   collision_cease_armed -- a READ-BACK of the armed error state, NOT a second
+#                            unconditional set. If both were set unconditionally
+#                            they would always be equal, and a mutation that
+#                            deleted the three arming lines in collision_resolved
+#                            while leaving this assignment in place would still
+#                            pass -- the latch would then witness nothing about
+#                            the arming it exists to witness.
+relation collision_fired
+relation collision_cease_armed
+
+# [rfc4271:6.8] Latched when an OPEN arrives on the `incoming` instance of a pair
+# that is already in OpenConfirm -- i.e. when the model actually holds the two
+# parallel connections §6.8 is about. Declared HERE rather than per-test: it is
+# written from this file, and a test-local declaration would be
+# use-before-declaration in the flattened order (bgp_shims/bgp_shim.ivy:41
+# includes bgp_fsm; a test includes bgp_shim) and would break the other nine
+# speaker tests. The precedent is `received_update_suberror`, declared in the
+# shared bgp_stack/bgp_notification_message.ivy:102, set on its receive path and
+# read from bgp_speaker_test_update_malformed.ivy's `_finalize` -- NOT `relation
+# slept_bgp`, which is declared per-test and never touched by a stack file.
+relation second_open_seen
+
+# [rfc4271:8.2.2] Idle's start events (1, 3) move the FSM to Connect, and the
+# tester issues its connect_accept from `after init`, so every pair starts in
+# Connect. Active is NOT seeded here: the only init-time route into Active is via
+# Events 4/5 (ManualStart_with_PassiveTcpEstablishment), which §8.1.1 marks
+# Optional. Active is reached instead through Event 18 from OpenSent, a mandatory
+# transition. Seeding uniformly over unbound C,D keeps the concrete speaker
+# instances (bgp_entities/ivy_bgp_speaker.ivy) out of this file's scope.
 after init {
-    conn_state(C, D) := bgp_connection_state.idle;
+    conn_state(C, D, I) := bgp_connection_state.connect;
+    # §6.8 witnesses start false; nothing has collided at init [rfc4271:6.8].
+    collision_fired := false;
+    collision_cease_armed := false;
+    second_open_seen := false;
 }
 
 # Idle -> OpenSent on TCP success [rfc4271:8.2.2]
@@ -25,11 +74,18 @@ after init {
 after net.connected {
     var bid := net_ep_to_bgpid(self);
     var remote := bgpid_to_other_bgpid(bid);
-    if conn_state(bid, remote) = bgp_connection_state.idle {
-        conn_state(bid, remote) := bgp_connection_state.open_sent;
+    # [rfc4271:8.1.4] Events 16/17 (Tcp_CR_Acked / TcpConnectionConfirmed) move
+    # Connect or Active to OpenSent. Idle stays accepted so the collapsed
+    # Idle->OpenSent path used before Connect was modelled still works.
+    if conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.idle
+     | conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.connect
+     | conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.active {
+        conn_state(bid, remote, conn_inst.existing) := bgp_connection_state.open_sent;
     };
-    if conn_state(remote, bid) = bgp_connection_state.idle {
-        conn_state(remote, bid) := bgp_connection_state.open_sent;
+    if conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.idle
+     | conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.connect
+     | conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.active {
+        conn_state(remote, bid, conn_inst.existing) := bgp_connection_state.open_sent;
     }
 }
 
@@ -39,139 +95,391 @@ after net.connected {
 after net.accept {
     var bid := net_ep_to_bgpid(self);
     var remote := net_ep_to_bgpid(other);
-    if conn_state(bid, remote) = bgp_connection_state.idle {
-        conn_state(bid, remote) := bgp_connection_state.open_sent;
+    # [rfc4271:8.1.4] Events 16/17 (Tcp_CR_Acked / TcpConnectionConfirmed) move
+    # Connect or Active to OpenSent. Idle stays accepted so the collapsed
+    # Idle->OpenSent path used before Connect was modelled still works.
+    if conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.idle
+     | conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.connect
+     | conn_state(bid, remote, conn_inst.existing) = bgp_connection_state.active {
+        conn_state(bid, remote, conn_inst.existing) := bgp_connection_state.open_sent;
     };
-    if conn_state(remote, bid) = bgp_connection_state.idle {
-        conn_state(remote, bid) := bgp_connection_state.open_sent;
+    if conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.idle
+     | conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.connect
+     | conn_state(remote, bid, conn_inst.existing) = bgp_connection_state.active {
+        conn_state(remote, bid, conn_inst.existing) := bgp_connection_state.open_sent;
     }
 }
 
 # OPEN valid in OpenSent or OpenConfirm [rfc4271:8.2.2]
-# OpenConfirm needed because FRR sends OPEN before the tester generates Ivy's
+# OpenConfirm is admitted because FRR sends its OPEN before the tester generates
+# Ivy's own, so the receiving side may already be in OpenConfirm when Ivy's OPEN
+# goes out.
 # Dual-purpose event: src/dst semantics flip between send and recv paths
 # (see feedback_ivy_event_semantics), so guards use disjunctive (src,dst)|(dst,src).
 before bgp_open_message_event {
-    require true; # [rfc4271:8.2.1]
-    require conn_state(src, dst) = bgp_connection_state.open_sent
-          | conn_state(src, dst) = bgp_connection_state.open_confirm
-          | conn_state(dst, src) = bgp_connection_state.open_sent
-          | conn_state(dst, src) = bgp_connection_state.open_confirm;
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.open_sent
+          | conn_state(src, dst, conn_inst.existing) = bgp_connection_state.open_confirm
+          | conn_state(dst, src, conn_inst.existing) = bgp_connection_state.open_sent
+          | conn_state(dst, src, conn_inst.existing) = bgp_connection_state.open_confirm;
 }
 
 # OpenSent -> OpenConfirm on receiving OPEN [rfc4271:8.2.2]
 # Augmented with §6.8 Collision Detection [rfc4271:6.8]:
-#   - §6.8.1-3 OpenConfirm collision: delegate to collision_detect /
-#     collision_resolved (declared above).
-#   - §6.8.4 Established collision: original session preserved; the new
-#     TCP leg's Cease assertion lives in bgp_speaker_test_collision.ivy
-#     (the model has no separate slot for the transient leg).
+#   - OpenConfirm collision (§6.8.1, §6.8.2, and the §6.8.5 Cease arming):
+#     delegate to collision_detect / collision_resolved (declared below).
+#     §6.8.3's scan of every OpenConfirm connection is NOT implemented -- see
+#     the note above collision_detect.
+#   - §6.8.4 Established collision: NOT modelled. An OPEN admitted while the
+#     receiver's view of the pair is Established lands on the
+#     `prior = established` no-op branch below, which closes nothing and arms
+#     no Cease; no test asserts a wire Cease for it.
 # Capture the prior state so the OpenConfirm-collision branch only fires
 # on a genuine collision, not a just-promoted-from-OpenSent state.
 after bgp_open_message_event {
-    require true; # [rfc4271:8.2.2:opensent]
-    var prior := conn_state(dst, src);
+    # `prior` reads conn_inst.existing DELIBERATELY, and must keep doing so.
+    # Rewriting it to the derived `arriving_inst` would, on a genuine collision,
+    # read the `incoming` cell -- which is still on its `connect` seed at this
+    # point -- so the open_confirm branch below would go dead and the §6.8 path
+    # would be vacuous again, while still compiling cleanly.
+    var prior := conn_state(dst, src, conn_inst.existing);
     if prior = bgp_connection_state.open_sent {
-        conn_state(dst, src) := bgp_connection_state.open_confirm;
+        conn_state(dst, src, conn_inst.existing) := bgp_connection_state.open_confirm;
     };
     if prior = bgp_connection_state.open_confirm {
-        # §6.8.2 higher-ID-wins: thread loser through so the test spec at C6
-        # can assert which leg received NOTIFICATION Cease per §6.8.5.
-        var loser := collision_detect(dst, src);
-        var peer:bgp_id;
-        if loser = dst {
-            peer := src;
-        } else {
-            peer := dst;
-        };
-        call collision_resolved(loser, peer);
+        # [rfc4271:6.8] The WHOLE resolution is gated on `arriving_inst =
+        # conn_inst.incoming`, not merely the cell write below. A collision is
+        # TWO parallel connections between the same pair; when the arriving OPEN
+        # derives `existing` the model holds only ONE connection, so there is
+        # nothing to close and no second cell for collision_resolved's require to
+        # read -- it would read the `connect` seed and abort at runtime. Before
+        # this gate the resolution ran on `prior = open_confirm` alone, which is
+        # how its require came to read a cell nothing had written.
+        if arriving_inst = conn_inst.incoming {
+            # [rfc4271:6.8] Latch the second OPEN. Set HERE, inside `prior =
+            # open_confirm`, and not at the top of the handler: an OPEN that
+            # derives `incoming` while the pair is Established is the §6.8.4 case,
+            # which this model does not implement (the `before` guard above is a
+            # four-way disjunction, so that OPEN is admitted and lands on the
+            # `prior = established` no-op branch). A top-of-handler latch would
+            # make bgp_speaker_test_collision.ivy's implication fail on that
+            # unimplemented path instead of on a real defect.
+            second_open_seen := true;
+            # [rfc4271:8.2.2] A connection that has received an OPEN is in
+            # OpenConfirm. Give the second leg that state HERE, because nothing
+            # else ever advances the `incoming` cell past its `connect` seed:
+            # `after net.accept` above promotes only cells in {idle, connect,
+            # active}, and on a second accept the `existing` cell is already
+            # open_confirm, so neither branch fires. This is the cell §6.8's
+            # procedure then closes or promotes.
+            #
+            # WRITE-THEN-RESOLVE, in that order: collision_resolved's require
+            # admits only open_confirm | established on the cell being closed, so
+            # reordering these two statements leaves the cell on `connect` and the
+            # require fails.
+            conn_state(dst, src, conn_inst.incoming) := bgp_connection_state.open_confirm;
+            # [rfc4271:6.8.2] higher-ID-wins. collision_detect validates
+            # conn_state(local_id, new_remote, existing), so the orientation it
+            # inspects is (dst, src): `dst` is the LOCAL speaker here -- the one
+            # receiving the OPEN and running the resolution -- and `src` is the
+            # remote that sent it.
+            var loser := collision_detect(dst, src);
+            # The §6.8 arbitration outcome stated from the local side: true
+            # exactly when bgp_id_num(dst) < bgp_id_num(src).
+            var local_lost : bool;
+            local_lost := (loser = dst);
+            # [rfc4271:6.8] "If the value of the local BGP Identifier is less than
+            # the remote one, the local system closes the BGP connection that
+            # already exists (the one that is already in the OpenConfirm state),
+            # and accepts the BGP connection initiated by the remote system.
+            # Otherwise, the local system closes newly created BGP connection
+            # (the one associated with the newly received OPEN message), and
+            # continues to use the existing one (the one that is already in the
+            # OpenConfirm state)." So a local loss closes `existing`; a local win
+            # closes `incoming`.
+            var closing : conn_inst;
+            if local_lost {
+                closing := conn_inst.existing;
+            } else {
+                closing := conn_inst.incoming;
+            };
+            call collision_resolved(dst, src, closing, local_lost);
+        }
     };
     if prior = bgp_connection_state.established {
-        # §6.8.4 no-op: preserve Established. Test spec asserts wire Cease.
+        # §6.8.4 no-op: preserve Established. §6.8.4 is not modelled: nothing closes the new
+        # connection or arms its Cease, and no test asserts a wire Cease. Deliberately
+        # unbracketed: an unmodelled MUST earns no coverage (user ruling R8, 2026-10-05).
     }
 }
 
 # RFC 4271 §6.8 BGP Connection Collision Detection [rfc4271:6.8]
 #
-# §6.8.1 close-one: speakers MUST close one of the colliding connections.
-# §6.8.2 higher-ID-wins: the connection initiated by the speaker with the
+# [rfc4271:6.8.1] close-one: speakers MUST close one of the colliding connections.
+# [rfc4271:6.8.2] higher-ID-wins: the connection initiated by the speaker with the
 #   higher BGP Identifier is preserved; lower-ID speaker MUST close.
-# §6.8.3 scan-all-OpenConfirm: speaker MUST scan every OpenConfirm session
-#   to detect the collision (N=2 witness in bgp_speaker_test_collision.ivy
-#   scenario 1 exercises two OpenConfirm peers simultaneously).
-# §6.8.5 NOTIFICATION Cease: closing the losing connection MUST send a
-#   NOTIFICATION with Error Code Cease (test asserts on the wire pcap).
+# §6.8.3 scan-all-OpenConfirm: speaker MUST scan every OpenConfirm session to
+#   detect the collision.
 #
-# Closing here mirrors the NOTIFICATION pattern at lines 94-97 of this file
-# (drive both directions of conn_state to idle). C2 wires these helpers
-# into the OPEN handler.
+#   DELIBERATELY LEFT UNBRACKETED -- §6.8.3 IS NOT IMPLEMENTED. collision_detect
+#   below requires exactly ONE cell and compares TWO identifiers; there is no
+#   iteration over OpenConfirm connections anywhere in this tree. The
+#   three-speaker topology (bgp_entities/ivy_bgp_speaker.ivy:9-27) makes N=2
+#   possible, but nothing examines the set. Bracketing the id here would credit
+#   coverage for an unimplemented MUST, since coverage scans source lines for
+#   tags and no assertion backs this one. An OpenConfirm scan would be new
+#   modelling, not a de-vacuation.
+# [rfc4271:6.8.5] NOTIFICATION Cease: closing the losing connection MUST send a
+#   NOTIFICATION with Error Code Cease. collision_resolved arms the error queue
+#   so the Cease is emittable; the WIRE assertion remains deferred to pcap.
 
 action collision_detect(local_id:bgp_id, new_remote:bgp_id) returns (loser:bgp_id) = {
-    require conn_state(local_id, new_remote) = bgp_connection_state.open_confirm;
-    # §6.8.2 higher-ID-wins: lower bgp_id loses. Total order via bgp_id_lt
-    # (declared with axioms in bgp_type.ivy) avoids the bv[32] enumeration
-    # cost of `<` on an interpreted type.
-    if bgp_id_lt(local_id, new_remote) {
+    require conn_state(local_id, new_remote, conn_inst.existing) = bgp_connection_state.open_confirm;
+    # [rfc4271:6.8.2] higher-ID-wins: the lower BGP Identifier loses. Compare the
+    # numeric images (bgp_id_num, seeded in ivy_bgp_speaker_behavior.ivy) instead
+    # of an axiomatised order: the total-order axioms this replaced made every Z3
+    # generator diverge -- see the rationale on `type bgp_id` in bgp_type.ivy.
+    if bgp_id_num(local_id) < bgp_id_num(new_remote) {
         loser := local_id;
     } else {
         loser := new_remote;
     };
 }
 
-action collision_resolved(loser:bgp_id, peer:bgp_id) = {
-    require conn_state(loser, peer) = bgp_connection_state.open_confirm
-          | conn_state(loser, peer) = bgp_connection_state.established;
-    # Match NOTIFICATION-Cease pattern at lines 94-97: drive both sides idle.
-    conn_state(loser, peer) := bgp_connection_state.idle;
-    conn_state(peer, loser) := bgp_connection_state.idle;
+# [rfc4271:6.8] Carry out the collision resolution procedure.
+#
+# `(a, b)` is the pair in the orientation collision_detect VALIDATED --
+# (local_id, new_remote) -- so the require below reads the cell that was actually
+# inspected. The pre-widening signature was `(loser, peer)`, and on the
+# `loser = new_remote` arm the caller passed `peer := dst`, so the require read
+# conn_state(src, dst, ...) while collision_detect had validated
+# conn_state(dst, src, ...): the OPPOSITE cell, constrained by nothing.
+#
+#   a           -- the LOCAL speaker, the one that received the OPEN
+#   b           -- the remote speaker that sent it
+#   inst        -- the connection being CLOSED (existing if a lost, else incoming)
+#   local_lost  -- true iff a's BGP Identifier is the lower of the two
+action collision_resolved(a:bgp_id, b:bgp_id, inst:conn_inst, local_lost:bool) = {
+    require conn_state(a, b, inst) = bgp_connection_state.open_confirm
+          | conn_state(a, b, inst) = bgp_connection_state.established;
+    if local_lost {
+        # [rfc4271:6.8] "...the local system closes the BGP connection that
+        # already exists (the one that is already in the OpenConfirm state), and
+        # accepts the BGP connection initiated by the remote system."
+        #
+        # The surviving session is the `incoming` leg, but every pre-§6.8 site in
+        # this tree reads `existing`, so promote the survivor into the `existing`
+        # slot and return `incoming` to its seed. ONE orientation only -- (a, b).
+        # The mirror conn_state(b, a, ...) keeps whatever net.accept left it:
+        # bgp_speaker_test_collision.ivy:106-110 reads
+        # conn_state(impl, B, existing), and a blanket both-orientation copy can
+        # land `connect` there, which satisfies neither established nor idle and
+        # breaks an existing require.
+        conn_state(a, b, conn_inst.existing) := conn_state(a, b, conn_inst.incoming);
+        conn_state(a, b, conn_inst.incoming) := bgp_connection_state.connect;
+    } else {
+        # [rfc4271:6.8] "...the local system closes newly created BGP connection
+        # (the one associated with the newly received OPEN message), and continues
+        # to use the existing one (the one that is already in the OpenConfirm
+        # state)." Only the transient leg is idled; the surviving `existing` cell
+        # is left exactly as it was.
+        conn_state(a, b, conn_inst.incoming) := bgp_connection_state.idle;
+    };
+    # [rfc4271:4.2] Keep open_conn_recv paired with the cells above: whichever
+    # arm ran, the surviving connection now sits in `existing` and HAS received an
+    # OPEN, and the transient `incoming` leg is gone.
+    #
+    # NOTE THE ORIENTATION. The cells above are keyed (a, b) = (local, remote),
+    # while open_conn_recv is keyed SENDER-first -- bgp_open_message.ivy:182 sets
+    # open_conn_recv(src, dst, ...) with src the sender -- so the relation for
+    # this connection is open_conn_recv(b, a, ...).
+    #
+    # Written as a direct `:= true` rather than copied from the `incoming` slot,
+    # because the mixin order between bgp_open_message.ivy's `around` after-phase
+    # (which is what sets open_conn_recv(b, a, arriving_inst)) and this file's
+    # `after bgp_open_message_event` is NOT determinable from source: the comment
+    # at bgp_open_message.ivy:108-111 asserts one order while the include order at
+    # bgp_shims/bgp_shim.ivy:38,41 implies the other. `:= true` is correct under
+    # both -- it is the very relation whose truth made the derivation pick
+    # `incoming`. The `incoming := false` reset sticks under one order and is
+    # overwritten back to true under the other. Where it sticks, the OPEN guard
+    # in bgp_open_message.ivy bounds nothing in that orientation -- each further
+    # OPEN derives `incoming` again; see the note above that guard, which states
+    # both cases. Whether to keep `incoming` latched here instead is an open
+    # modelling question (A3(c), question ticket t-d256db069b8b).
+    open_conn_recv(b, a, conn_inst.existing) := true;
+    open_conn_recv(b, a, conn_inst.incoming) := false;
+    # [rfc4271:6.8] "Closing the BGP connection (that results from the collision
+    # resolution procedure) is accomplished by sending the NOTIFICATION message
+    # with the Error Code Cease." [rfc4271:6.8.5]
+    #
+    # Arm all THREE fields together. bgp_utils/bgp_time.ivy:100-106 records why:
+    # the generate guard at bgp_notification_message.ivy:132-135 requires
+    # error_code = queued_error(src) AND error_subcode = queued_suberror(src),
+    # while :137-142 forbids the not_a_mess sentinel unconditionally -- so
+    # is_errored alone leaves those constraints unsatisfiable together and the
+    # Cease §6.8.5 mandates can never be emitted. Arming all three also keeps
+    # bgp_notification_message.ivy:125's invariant
+    # (is_errored(C) -> queued_error(C) ~= not_a_mess) true at this, its fourth
+    # arming site.
+    #
+    # KNOWN LIMIT: is_errored / queued_error / queued_suberror are per SPEAKER
+    # (bgp_notification_message.ivy:84, bgp_error_code.ivy:58-59), not per
+    # connection. In the promotion arm above, arming Cease for the loser marks the
+    # speaker that now owns the SURVIVING session. Fixing that means widening the
+    # error queue to a per-connection key, which is out of scope here.
+    # Lower-case local deliberately: a capitalised name is a LOGICAL VARIABLE in
+    # Ivy, so `var L : bgp_id` is a syntax error, not a local declaration.
+    var loser_id : bgp_id;
+    if local_lost {
+        loser_id := a;
+    } else {
+        loser_id := b;
+    };
+    is_errored(loser_id) := true;
+    queued_error(loser_id) := bgp_error_code.cease_error; # [rfc4271:6.8.5]
+    # [rfc4271:6.8] names no subcode for Cease, so queue the same none sentinel
+    # `after init` installs. The upcast MUST go through a scalar local: assigning
+    # the child variant straight into a parent-sorted position makes the C++
+    # backend build a hash_thunk it cannot convert -- see bgp_utils/bgp_time.ivy:111-118
+    # and the `after init` note at bgp_stack/bgp_error_code.ivy:66-77.
+    var hdr : bgp_error_subcode.type_bgp_header_error_subcode;
+    hdr.code := bgp_header_error_subcode.not_a_mess;
+    var none_sub : bgp_error_subcode;
+    none_sub := hdr;
+    queued_suberror(loser_id) := none_sub;
+    collision_fired := true;
+    # READ-BACK of the arming, never a second unconditional set -- see the
+    # declaration note at the top of this file. Deleting the three arming lines
+    # above must make this false; that is the only reason the latch witnesses
+    # anything at all.
+    #
+    # `loser_id`, lower-case, is load-bearing twice over. A capitalised name here
+    # is a free LOGICAL VARIABLE, not the local: `is_errored(L)` type-checks, and
+    # ivyc emits it as an undeclared C++ identifier. Worse, while nothing READ
+    # this latch the backend pruned the whole assignment, so the broken form
+    # compiled clean on all eleven targets -- it only surfaced once
+    # bgp_speaker_test_collision.ivy's `_finalize` read the latch. A latch no test
+    # reads is not merely useless; it hides its own errors.
+    collision_cease_armed := is_errored(loser_id) & (queued_error(loser_id) = bgp_error_code.cease_error);
 }
 
 # KEEPALIVE valid when either side is in OpenConfirm or Established [rfc4271:8.2.2]
 before bgp_keepalive_message_event {
-    require conn_state(src, dst) = bgp_connection_state.open_confirm
-          | conn_state(src, dst) = bgp_connection_state.established
-          | conn_state(dst, src) = bgp_connection_state.open_confirm
-          | conn_state(dst, src) = bgp_connection_state.established;
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.open_confirm
+          | conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established
+          | conn_state(dst, src, conn_inst.existing) = bgp_connection_state.open_confirm
+          | conn_state(dst, src, conn_inst.existing) = bgp_connection_state.established; # [rfc4271:8.2.2:openconfirm]
 }
 
 # OpenConfirm -> Established on receiving KEEPALIVE [rfc4271:8.2.2]
 after bgp_keepalive_message_event {
-    require true; # [rfc4271:8.2.2:openconfirm]
-    if conn_state(dst, src) = bgp_connection_state.open_confirm {
-        conn_state(dst, src) := bgp_connection_state.established;
-    }
+    if conn_state(dst, src, conn_inst.existing) = bgp_connection_state.open_confirm {
+        conn_state(dst, src, conn_inst.existing) := bgp_connection_state.established;
+    };
+    # A KEEPALIVE never leaves the receiver in OpenConfirm: §8.2.2 makes the
+    # transition to Established mandatory, not conditional.
+    require conn_state(dst, src, conn_inst.existing) ~= bgp_connection_state.open_confirm; # [rfc4271:8.2.2:openconfirm]
 }
 
 # UPDATE valid when either side is in Established [rfc4271:9]
 before bgp_update_message_event {
-    require true; # [rfc4271:9]
-    require conn_state(src, dst) = bgp_connection_state.established
-          | conn_state(dst, src) = bgp_connection_state.established;
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.established
+          | conn_state(dst, src, conn_inst.existing) = bgp_connection_state.established; # [rfc4271:9]
 }
 
 # NOTIFICATION -> both peers to Idle [rfc4271:8.2.2]
 after bgp_notification_message_event {
-    conn_state(src, dst) := bgp_connection_state.idle;
-    conn_state(dst, src) := bgp_connection_state.idle;
+    conn_state(src, dst, conn_inst.existing) := bgp_connection_state.idle;
+    conn_state(dst, src, conn_inst.existing) := bgp_connection_state.idle;
+    # [rfc4271:4.2] Clear the per-connection OPEN receipt for the cells just
+    # idled, so open_conn_recv means "an OPEN was received on a currently-LIVE
+    # connection" rather than "ever received". Without this the relation never
+    # goes false, and after any teardown-then-reconnect net.accept promotes the
+    # cell to open_sent while open_conn_recv is still true, so the next OPEN
+    # derives `incoming` on what is really a fresh `existing` connection.
+    open_conn_recv(src, dst, conn_inst.existing) := false;
+    open_conn_recv(dst, src, conn_inst.existing) := false;
 }
 
 # HoldTimer expiry -> Idle for all of src's connections [rfc4271:8.2.2]
 # (hold_timer_expired action defined in bgp_time.ivy, signature: (src:bgp_id))
 # Timer is per-speaker, so expiry drops ALL of src's sessions; the unbound D
 # in the assignment is universally quantified.
+# The unbound `I` is deliberate: this is one of only TWO teardown sites that
+# quantify over conn_inst (the other is manual_stop below; the conn_state
+# declaration and the `after init` seeds also range over it, but tear nothing
+# down). A hold timer belongs to the
+# SPEAKER, not to a connection, so its expiry idles both legs of every pair --
+# including a transient `incoming` leg mid-collision. Contrast the NOTIFICATION
+# teardown above, which is a PER-CONNECTION event and therefore touches
+# `existing` only.
 after hold_timer_expired {
-    conn_state(src, D) := bgp_connection_state.idle;
+    conn_state(src, D, I) := bgp_connection_state.idle;
+    # [rfc4271:4.2] Same live-connection reset as the NOTIFICATION teardown, over
+    # the same unbound (D, I) this action already idles -- in BOTH orientations.
+    # conn_state(src, D, I) idles the connections src OWNS (src is the local id),
+    # but open_conn_recv is keyed SENDER-first: bgp_open_message.ivy sets
+    # open_conn_recv(src, dst, ...) with src the OPEN's sender. So the OPENs that
+    # ARRIVED at src live in open_conn_recv(D, src, I), and resetting only the
+    # sender-first form leaves them true. A reconnect after this teardown would
+    # then derive `incoming` from a stale receipt and latch a spurious collision
+    # on the first OPEN of the fresh connection -- the exact shape these resets
+    # exist to prevent.
+    open_conn_recv(src, D, I) := false;
+    open_conn_recv(D, src, I) := false;
 }
 
-# FSM guards for timer actions (avoid circular include with bgp_time.ivy).
-# Timer-running gate lives in bgp_time.ivy:61 (hold_timer_running(src)) and
-# bgp_time.ivy:74 (keepalive_timer_running(src)); those guards already ensure
-# the timer only fires when an active connection exists, so the FSM-layer
-# state check is redundant and is relaxed to `require true` under 2-arity.
-before hold_timer_expired {
-    require true; # [rfc4271:8.2.2:holdtimer] -- state check via bgp_time.ivy:61
+# ManualStop, Event 2 [rfc4271:8.1.2]
+# §8.2.2 Connect state: "drops the TCP connection, releases all BGP resources,
+# sets ConnectRetryCounter to zero, stops the ConnectRetryTimer and sets
+# ConnectRetryTimer to zero, and changes its state to Idle."
+action manual_stop(src:bgp_id)
+
+after manual_stop {
+    # Unbound `I`, same rationale as hold_timer_expired: ManualStop is an
+    # operator action on the SPEAKER and "releases all BGP resources", so it
+    # idles every leg of every pair, transient `incoming` legs included.
+    conn_state(src, D, I) := bgp_connection_state.idle;
+    # [rfc4271:4.2] "releases all BGP resources" includes the per-connection OPEN
+    # receipt, over the same unbound (D, I) and in BOTH orientations -- see the
+    # keying note on hold_timer_expired above. open_conn_recv is sender-first, so
+    # the receipts for OPENs that arrived AT src are open_conn_recv(D, src, I).
+    open_conn_recv(src, D, I) := false;
+    open_conn_recv(D, src, I) := false;
+    connect_retry_counter(src) := 0;
+    connect_retry_timer_running(src) := false;
 }
 
-before keepalive_timer_expired {
-    require true; # [rfc4271:10] -- state check via bgp_time.ivy:74
+# TcpConnectionFails, Event 18 [rfc4271:8.1.4]
+# This is the mandatory route into Active. §8.2.2 OpenSent: "closes the BGP
+# connection, restarts the ConnectRetryTimer, continues to listen for a
+# connection that may be initiated by the remote BGP peer, and changes its state
+# to Active."
+action tcp_connection_fails(src:bgp_id, dst:bgp_id)
+
+before tcp_connection_fails {
+    require conn_state(src, dst, conn_inst.existing) = bgp_connection_state.open_sent; # [rfc4271:8.2.2:opensent]
+}
+
+after tcp_connection_fails {
+    conn_state(src, dst, conn_inst.existing) := bgp_connection_state.active; # [rfc4271:8.2.2:active]
+    connect_retry_timer_running(src) := true;
+}
+
+# §8.2.2 Active state, Event 9: "restarts the ConnectRetryTimer (with the initial
+# value), initiates a TCP connection to the other BGP peer, continues to listen
+# for a TCP connection that may be initiated by a remote BGP peer, and changes
+# its state to Connect." Only Active connections move; the timer action is
+# per-speaker, so the unbound D is filtered by a conditional rather than a blunt
+# assignment (contrast hold_timer_expired, which deliberately drops every session).
+# On conn_inst: this is a THIRD per-speaker timer event, but unlike
+# hold_timer_expired / manual_stop it stays `existing`-only, and the two choices
+# are observationally identical here. The write is guarded on `= active`, and an
+# `incoming` cell is never Active: it is seeded `connect` (after init) and the
+# only thing that advances it is the OPEN handler's promotion straight to
+# OpenConfirm. So quantifying over I would add a universally-no-op branch.
+after connect_retry_timer_expired {
+    conn_state(src, D, conn_inst.existing) := bgp_connection_state.connect
+                          if conn_state(src, D, conn_inst.existing) = bgp_connection_state.active
+                          else conn_state(src, D, conn_inst.existing); # [rfc4271:8.2.2:active]
 }

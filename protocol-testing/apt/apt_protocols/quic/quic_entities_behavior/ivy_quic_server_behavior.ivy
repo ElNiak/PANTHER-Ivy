@@ -12,7 +12,7 @@ include quic_random_value
 # -------------
 #
 # To test the server over the OS sockets layer, we need some setup. We must
-# establish which interface and which ports the tester will use. 
+# establish which interface and which ports the tester will use.
 #
 # create an UDP network instance to communicate to server with
 # Note: because of packet coalescing, a single UDP datagram contains
@@ -23,7 +23,7 @@ include quic_random_value
 # can model migration.
 
 # var server_cid  : cid  # useless for now, refactoring of shim neeeded
-# var client_addr : ip.addr 
+# var client_addr : ip.addr
 # var client_port : ip.port
 # var client_port_alt : ip.port
 
@@ -62,7 +62,7 @@ include quic_random_value
 after init {
     sock := quic_net.open(endpoint_id.server,server.ep);
     server.set_tls_id(0);
-    
+
     client.ep.addr := 0;
     client.ep.port := 0;
 
@@ -74,7 +74,7 @@ after init {
 # endpoints, TLS instances and host ids. TODO: This is a mess and
 # should be done in a more systematic way.
 
-# Get the host id associated to an ip endpoint. 
+# Get the host id associated to an ip endpoint.
 
 # TODO remove if is_mim
 action endpoint_to_pid(src:ip.endpoint) returns (pid:endpoint_id) = {
@@ -94,7 +94,7 @@ action endpoint_to_pid(src:ip.endpoint) returns (pid:endpoint_id) = {
 action socket_endpoint(host:endpoint_id,s:quic_net.socket) returns (src:ip.endpoint) = {
     src := server.ep;
 }
-    
+
 # Get the socket number associated to an IP endpoint.
 
 # TODO For mim-> according to dst
@@ -150,7 +150,7 @@ action endpoint_to_socket_mim(src:ip.endpoint) returns (socket:quic_net.socket) 
 }
 
 action socket_endpoint_mim(host:endpoint_id,s:quic_net.socket,src:ip.endpoint) returns (dst:ip.endpoint) = {
-    dst := mim_agent.ep_client if src = mim_agent.ep_server else mim_agent.ep_server; # is_mim_standalone | 
+    dst := mim_agent.ep_client if src = mim_agent.ep_server else mim_agent.ep_server; # is_mim_standalone |
     call socket_endpoint_mim_event_debug_event(host,s,src,dst);
 }
 
@@ -242,7 +242,7 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
         # require src.interface = ip.ivy;
         # require src.addr = server.ep.addr;
         require src = server.ep;
-        
+
         require dst = client.ep;
         require pkt.token.end = 0; # [1]
         require connected(pkt.src_cid);
@@ -259,7 +259,7 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
 }
 
 # import action show_version(v:version)
-    
+
 
 # The protocol specification describes all the events occurring the system
 # at all protocol layers. When we test, however, we need to divide the system
@@ -271,6 +271,12 @@ before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
 # restricts the parameter values in case we are running on behalf of
 # the tester. We can determine this using the built-in predicate
 # "_generating".
+
+# A test says yes here for a stream that the tester opens itself.
+
+action opens_its_own_stream(id:stream_id) returns (ok:bool) = {
+    ok := false
+}
 
 # This is the tester constraint for the stream quic_frame protocol. We add some requirements
 # to make the tests more interesting. In particular, we don't want the tester to
@@ -285,7 +291,7 @@ before quic_frame.stream.handle(f:quic_frame.stream,scid:cid,dcid:cid,e:quic_pac
         #before: require cid_dst_to_src_set(the_cid) & dcid = cid_dst_to_src(the_cid);
         require connected(the_cid) & dcid = connected_to(the_cid);
         # TEMPORARY: only send on client-initiated streams
-        require get_stream_role(f.id) = role.client & get_stream_kind(f.id) = bidir;
+        require get_stream_role(f.id) = role.client & get_stream_kind(f.id) = bidir | opens_its_own_stream(f.id);
         require f.len & f.off; # TODO: when can f.off be false? We make len true here, since len=false implies last fram of packet.
 #        require ~f.fin; # TEMPORARY
         require f.length > 0;
@@ -340,7 +346,7 @@ before quic_frame.rst_stream.handle(f:quic_frame.rst_stream,scid:cid,dcid:cid,e:
 
 before quic_frame.stop_sending.handle(f:quic_frame.stop_sending,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num, src:ip.endpoint) {
     if _generating {
-        require client.ep.addr ~= 0;       
+        require client.ep.addr ~= 0;
         require scid = the_cid;
         require f.id = 4;
     }
@@ -359,11 +365,15 @@ before quic_frame.max_streams.handle(f:quic_frame.max_streams,scid:cid,dcid:cid,
 
 before quic_frame.connection_close.handle(f:quic_frame.connection_close,scid:cid,dcid:cid,e:quic_packet_type,seq_num:pkt_num, src:ip.endpoint) {
     if _generating {
-        require client.ep.addr ~= 0;         
+        require client.ep.addr ~= 0;
         require scid = the_cid;
     } else {
-        require is_no_error;
-        call _finalize;
+        if expected_error(f.err_code) {
+            call end_test_at_expected_close
+        } else {
+            require is_no_error;
+            call _finalize;
+        }
     }
 }
 
@@ -374,7 +384,7 @@ before quic_frame.application_close.handle(f:quic_frame.application_close,scid:c
         require client.ep.addr ~= 0;
         require scid = the_cid;
     } else {
-        require is_no_error;
+        # The code is the application's own, not one of QUIC's errors.
         call _finalize;
     }
 }
@@ -425,7 +435,7 @@ before quic_frame.new_token.handle(f:quic_frame.new_token,scid:cid,dcid:cid,e:qu
     if _generating {
         require scid = the_cid;
         # call handle_sending_ack(f.largest_acked);
-    } 
+    }
     # else {
     #     call tls_api.upper.save_token(f.data);
     # }
@@ -439,7 +449,8 @@ before quic_frame.max_data.handle(f:quic_frame.max_data,scid:cid,dcid:cid,e:quic
         require scid = the_cid;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
+        # A lower limit than before is accepted: "it is not an error to advertise a
+        # smaller limit, but the smaller limit has no effect." [rfc9000:4.1]
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 # TEMORARY: commented out until fixed
@@ -455,12 +466,12 @@ before quic_frame.max_data.handle(f:quic_frame.max_data,scid:cid,dcid:cid,e:quic
 # lines.
 
 action client_send_event(src:ip.endpoint, dst:ip.endpoint, dcid:cid, s : stream_id, end : stream_pos)
-    
+
 around client_send_event {
     # is_not_sleeping := time_api.c_timer.is_sleep_fake_timeout;
     # require _generating -> is_not_sleeping;
     #if _generating {
-    
+
     #};
     require stream_seen(dcid,s); # TODO: wait until client request is finished?
     # require used_client_ports(src.port);
@@ -470,7 +481,7 @@ around client_send_event {
     # require src.addr = server.ep.addr;
 
     require src = server.ep;
-    
+
     require dst = client.ep;
     #require cid_dst_to_src_set(the_cid) & dcid = cid_dst_to_src(the_cid);
     require connected(the_cid) & dcid = connected_to(the_cid);

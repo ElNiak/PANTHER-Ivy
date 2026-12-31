@@ -32,6 +32,8 @@ class TestRunResult:
 
     compile: CompileResult
     run_commands: CommandResult
+    #: Says that the named version changes nothing in this test; else empty.
+    version_note: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)

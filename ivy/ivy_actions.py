@@ -484,6 +484,47 @@ def type_ast(domain,ast):
         return Atom(ast.rep,ast.args)
     return ast
 
+def index_variables(lhs):
+    """ Returns the names of the variables that are an index of `lhs`, the
+    left-hand side of an assignment, by themselves. In `p(X).f(Y,g(Z))`, where
+    `f` is a field, these are X and Y. """
+    if lhs.rep.name in ivy_module.module.destructor_sorts:
+        names,args = index_variables(lhs.args[0]),lhs.args[1:]
+    else:
+        names,args = set(),lhs.args
+    names.update(a.rep for a in args if isinstance(a,Variable))
+    return names
+
+def check_indices(action,lhs):
+    """ Raises an error if a variable of `lhs` occurs only inside a term, as X does
+    in `q(g(X))`. No condition on the placeholders says which elements are meant:
+    `V0 = g(X)` would have to hold for every X, and a constraint that cannot hold
+    proves everything. The same must hold for the base of a field: in
+    `p(g(X)).f(X)`, X is an index of `f` but does not say which `p` is meant. """
+    if lhs.rep.name in ivy_module.module.destructor_sorts:
+        check_indices(action,lhs.args[0])
+    names = index_variables(lhs)
+    for v in used_variables_ast(lhs):
+        if v.rep not in names:
+            raise IvyError(action,"variable {} of the left-hand side must also be an index by itself".format(v.rep))
+
+def match_indices(vs,args,bound=()):
+    """ Matches the placeholders `vs` to the indices `args` of a left-hand side.
+
+    Returns the conditions under which the placeholders stand for an assigned
+    element, and a map from the names of the variables in `args` to their
+    placeholders. A variable's first occurrence takes the placeholder, so it adds no
+    condition. Any other index does, written with the placeholders: for `r(X,g(X))`
+    the condition is `V1 = g(V0)`. The variables in `bound` keep their meaning. """
+    rn = dict((v.rep,v) for v in bound)
+    terms = []
+    for v,a in zip(vs,args):
+        if isinstance(a,Variable) and a.rep not in rn:
+            rn[a.rep] = v
+        else:
+            terms.append((v,a))
+    return [eq_atom(v,substitute_ast(a,rn)) for v,a in terms],rn
+
 def destr_asgn_val(lhs,fmlas):
     mut = lhs.args[0]
     rest = list(lhs.args[1:])
@@ -492,7 +533,7 @@ def destr_asgn_val(lhs,fmlas):
         lval,new_clauses,mutated = destr_asgn_val(mut,fmlas)
     else:
         nondet = mut_n.suffix("_nd").skolem()
-        new_clauses = (mk_assign_clauses(mut_n,nondet(*sym_placeholders(mut_n))))
+        new_clauses = mk_assign_clauses(mut,nondet(*mut.args))
         lval = nondet(*mut.args)
         mutated = mut_n
 
@@ -500,7 +541,7 @@ def destr_asgn_val(lhs,fmlas):
     vs = sym_placeholders(n)
     dlhs = n(*([lval] + vs[1:]))
     drhs = n(*([mut] + vs[1:]))
-    eqs = [eq_atom(v,a) for (v,a) in list(zip(vs,lhs.args))[1:] if not isinstance(a,Variable)]
+    eqs,_ = match_indices(vs[1:],rest,bound=used_variables_ast(mut))
     if eqs:
         fmlas.append(Or(And(*eqs),equiv_ast(dlhs,drhs)))
     for destr in sort_destructors(mut.sort):
@@ -580,6 +621,7 @@ class AssignAction(Action):
         if any(v not in lhs_vars for v in used_variables_ast(rhs)):
             print (self)
             raise IvyError(self,"multiply assigned: {}".format(lhs.rep))
+        check_indices(self,lhs)
 
         type_check(domain,rhs)
         if is_individual_ast(lhs) != is_individual_ast(rhs):
@@ -642,9 +684,7 @@ def mk_assign_clauses(lhs,rhs):
     new_n = new(n)
     args = lhs.args
     dlhs = new_n(*sym_placeholders(n))
-    vs = dlhs.args
-    eqs = [eq_atom(v,a) for (v,a) in zip(vs,args) if not isinstance(a,Variable)]
-    rn = dict((a.rep,v) for v,a in zip(vs,args) if isinstance(a,Variable))
+    eqs,rn = match_indices(dlhs.args,args)
     drhs = substitute_ast(rhs,rn)
     if eqs:
         drhs = Ite(And(*eqs),drhs,n(*dlhs.args))
@@ -657,19 +697,23 @@ def mk_variant_assign_clauses(lhs,rhs):
     new_n = new(n)
     args = lhs.args
     dlhs = new_n(*sym_placeholders(n))
-    vs = dlhs.args
-    eqs = [eq_atom(v,a) for (v,a) in zip(vs,args) if not isinstance(a,Variable)]
-    rn = dict((a.rep,v) for v,a in zip(vs,args) if isinstance(a,Variable))
+    eqs,rn = match_indices(dlhs.args,args)
     drhs = substitute_ast(rhs,rn)
-    nondet = n.suffix("_nd").skolem()
+    # Apply the nondet symbol to the placeholders: the definition, and the two Ite
+    # branches, need a value and not a function.
+    nondet = n.suffix("_nd").skolem()(*dlhs.args)
     if eqs:
         nondet = Ite(And(*eqs),nondet,n(*dlhs.args))
     lsort,rsort = lhs.sort,rhs.sort
-    fmlas = [Iff(pto(lsort,rsort)(dlhs,Variable('X',rsort)),Equals(Variable('X',rsort),drhs))]
+    # The constraints on the new value speak only of the assigned elements. For
+    # `q(i) := x` that is `q(i)`: every other element keeps its value, and a
+    # constraint on it could contradict that value and so prove everything.
+    val = new_n(*[substitute_ast(a,rn) for a in args])
+    fmlas = [Iff(pto(lsort,rsort)(val,Variable('X',rsort)),Equals(Variable('X',rsort),drhs))]
     for s in ivy_module.module.variants[lsort.name]:
         if s != rsort:
-            fmlas.append(Not(pto(lsort,s)(dlhs,Variable('X',s))))
-    new_clauses = Clauses(fmlas,[Definition(dlhs,nondet)])
+            fmlas.append(Not(pto(lsort,s)(val,Variable('X',s))))
+    new_clauses = Clauses(fmlas,[Definition(dlhs,nondet)],EmptyAnnotation())
     return new_clauses
 
 
@@ -726,7 +770,17 @@ class HavocAction(Action):
         new_n = new(n)
         args = lhs.args
         vs = [Variable("X%d" % i,s) for i,s in enumerate(n.sort.dom)]
-        eqs = [eq_atom(v,a) for (v,a) in zip(vs,args) if not isinstance(a,Variable)]
+        check_indices(self,lhs)
+
+        # For a field, we actually mutate the first argument, as an assignment does
+
+        if n.name in ivy_module.module.destructor_sorts:
+            fmlas = []
+            _,new_clauses,mut_n = destr_asgn_val(lhs,fmlas)
+            new_clauses = and_clauses(new_clauses,Clauses(fmlas))
+            return ([mut_n], new_clauses, false_clauses(annot=EmptyAnnotation()))
+
+        eqs,_ = match_indices(vs,args)
         if is_atom(lhs):
             clauses = And(*([Or(Not(Atom(new_n,vs)),Atom(n,vs),eq) for eq in eqs] +
                             [Or(Atom(new_n,vs),Not(Atom(n,vs)),eq) for eq in eqs]))

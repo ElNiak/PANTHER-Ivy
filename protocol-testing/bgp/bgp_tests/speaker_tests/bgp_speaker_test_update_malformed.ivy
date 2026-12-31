@@ -1,0 +1,185 @@
+#lang ivy1.7
+
+# BGP UPDATE Malformed Attribute List Test [rfc4271:6.3]
+#
+# The only RFC-INVALID test in this directory: it deliberately emits a
+# non-conformant UPDATE and asserts on the IUT's error response.
+#
+# Per [rfc4271:6.3]: "Error checking of an UPDATE message begins by examining
+# the path attributes.  If the Withdrawn Routes Length or Total Attribute
+# Length is too large (i.e., if Withdrawn Routes Length + Total Attribute
+# Length + 23 exceeds the message Length), then the Error Subcode MUST be
+# set to Malformed Attribute List."
+#
+# The obligation is on the RECEIVER, so this test cannot be a `require` that
+# the peer's own UPDATEs are well-formed -- that would test [rfc4271:4.3] wire
+# format instead. The shape is fault injection plus a receive-side oracle:
+#
+#   1. Establish the session (OPEN + KEEPALIVE), then emit a malformed UPDATE
+#      via generate_update_malformed_attr_list: Withdrawn Routes Length = 100
+#      declared, zero withdrawn-route octets emitted, message Length lowered
+#      below the declared sum.
+#   2. The IUT must answer NOTIFICATION(update_mess_error,
+#      malformed_attribute_list). bgp_notification_message.ivy records that in
+#      `received_update_suberror` on the receive path.
+#   3. `_finalize` asserts the subcode actually arrived. That assertion, not the
+#      injection, is what witnesses the requirement -- see the note there.
+#
+# Connection mode: accept (Ivy initiates TCP, waits for IUT OPEN).
+
+include order
+include file
+include bgp_shim
+include ivy_bgp_speaker_behavior
+include bgp_scenario_builder
+
+relation update_sent
+relation session_established
+relation keepalive_sent
+
+after init {
+    getsock(bgp_impl_instance.ep.addr) := net.connect_accept(endpoint_id.ivy_speaker, endpoint_id.impl_speaker, bgp_impl_instance.ep.addr);
+    pend(bgp_impl_instance.ep.addr) := true;
+    update_sent := false;
+    session_established := false;
+    keepalive_sent := false;
+
+    # Hold timer may expire while the UPDATE is being prepared.
+    acceptable_error(bgp_error_code.hold_timer_expire) := true;
+    # FRR may send fsm_error with a wrong subcode (known IUT deviation), and
+    # rejects an UPDATE sent before Established with FSM Error 5/2. The
+    # `require keepalive_sent` guard below is the primary defence; this is the
+    # backstop so a lost race reports at _finalize rather than aborting mid-run.
+    acceptable_error(bgp_error_code.fsm_error) := true;
+
+    # ENABLING assignments -- WITHOUT THESE THE TEST FAILS ON ITS OWN SUCCESS PATH.
+    # bgp_notification_message.ivy:146 evaluates `require acceptable_error(...)` on
+    # EVERY received NOTIFICATION, and acceptable_error is initialised all-false.
+    # The conformant answer to a malformed UPDATE is update_mess_error, so leaving
+    # it out makes the correct IUT response fail that require *at receive* -- and
+    # because that line is not inside _finalize, ivy_to_cpp.py:7139-7141 calls
+    # __ivy_exit(1), killing the process before _finalize ever runs. The witness
+    # below would then be unreachable and a CONFORMANT peer scored NON_COMPLIANT.
+    # Do not prune these as over-permissive: non-vacuity comes from _finalize,
+    # not from a narrow whitelist.
+    acceptable_error(bgp_error_code.update_mess_error) := true;
+    acceptable_update_suberror(bgp_update_error_subcode.malformed_attribute_list) := true;
+}
+
+# One generated OPEN per live connection [rfc4271:4.2]: "After a TCP connection
+# is established, the first message sent by each side is an OPEN message." The
+# stack's own guard does not bound this on the generator path (see its note in
+# bgp_stack/bgp_open_message.ivy), and a repeated OPEN is what the IUT rejects
+# in OpenConfirm. The relation is keyed to the formals, so the require survives
+# into the Z3 query; bgp_fsm.ivy's teardowns clear it, so an OPEN after a
+# reconnect stays allowed.
+before bgp_open_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_open_message){
+    if _generating {
+        require ~open_conn_recv(src, dst, conn_inst.existing); # [rfc4271:4.2]
+    }
+}
+
+# Phase gate for KEEPALIVE generation: one KEEPALIVE to reach Established, then
+# hold off until the malformed UPDATE has been sent.
+before bgp_keepalive_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_keepalive_message){
+    if _generating {
+        require ~keepalive_sent | update_sent;
+    }
+}
+
+# The tester never originates a NOTIFICATION here -- the whole point is to
+# observe the IUT's.
+before bgp_notification_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_notification_message){
+    if _generating {
+        require false;
+    }
+}
+
+# The scenario is fixed by exporting only its generator (see the export list
+# below); there is no scenario parameter to pin.
+before generate_update_malformed_attr_list(src:bgp_id, dst:bgp_id) {
+    if _generating {
+        # [rfc4271:8.2.2] FRR must reach Established (receives Ivy's KEEPALIVE)
+        # before UPDATE; otherwise rejects with FSM Error 5/2.
+        require keepalive_sent;
+    }
+}
+
+# Lower the declared message Length below the sum the scenario declares.
+#
+# bgp_scenario_builder.ivy's generate_update_malformed_attr_list sets
+# withdraw_routes_len := 100,
+# from which ivy_bgp_speaker_behavior.ivy:192 derives a SELF-CONSISTENT
+# header_length of 123 (19+2+100+2+0). Left alone that satisfies [rfc4271:6.3]
+# (100 + 0 + 23 = 123, not greater), so the Length must come back down.
+#
+# This override runs after the behavior file's assignment: ivy_isolate.py:1956
+# reverses the before-mixin list and add_mixins at :53 folds with apply_mixin,
+# which prepends -- reverse plus prepend restores declaration order, and this
+# file includes ivy_bgp_speaker_behavior above.
+#
+# 23 is the real frame: 19 (header) + 2 (Withdrawn Routes Length, declaring
+# 100) + 0 (no withdrawn-route octets) + 2 (Total Path Attribute Length = 0)
+# + 0 (no NLRI). bgp_ser_update.ivy's bgp_s_net_info writes the NLRI Length
+# octet only when NLRI len > 0, as [rfc4271:4.3] encodes absent NLRI as zero
+# octets: "The length, in octets, of the Network Layer Reachability
+# Information is not encoded explicitly, but can be calculated as: UPDATE
+# message Length - 23 - Total Path Attributes Length - Withdrawn Routes
+# Length". So Length = 23 matches the octets on the wire, and the only lie in
+# this frame is the declared Withdrawn Routes Length. The [rfc4271:6.3] trigger
+# holds: 100 + 0 + 23 = 123 > 23.
+before bgp_update_message_event(src:bgp_id,dst:bgp_id,bgp_message:bgp_update_message){
+    if _generating {
+        header_length := 23;
+    }
+}
+
+after bgp_keepalive_message_event {
+    if _generating {
+        keepalive_sent := true;
+    };
+    # FRR's KEEPALIVE means the session reached Established [rfc4271:8.2.2:established]
+    if ~_generating {
+        session_established := true;
+    }
+}
+
+after generate_update_malformed_attr_list {
+    if _generating {
+        update_sent := true;
+    }
+}
+
+export bgp_open_message_event
+export bgp_keepalive_message_event
+export bgp_notification_message_event
+export generate_update_malformed_attr_list
+
+# Deliberately NOT exported: path_attr.origin/as_path/next_hop.handle. Queuing a
+# path attribute would make path_attr_size(src) non-zero and invalidate the
+# header_length constant above.
+
+export action _finalize = {
+    require open_message_recv(bgp_impl_instance.bgpid); # [rfc4271:4.2]
+    require update_sent; # [rfc4271:4.3]
+
+    # THE WITNESS. [rfc4271:6.3] "...then the Error Subcode MUST be set to
+    # Malformed Attribute List."
+    #
+    # This is a RUNTIME witness, not an ivy_check proof obligation: _finalize is
+    # an export action, so ivy_isolate.py:1497-1505 converts its requires to
+    # assumptions. It is genuinely evaluated -- ivy_to_cpp.py:7793 excludes
+    # ext:_finalize from the random action pool and :7817 calls it unconditionally
+    # at end of run -- and a failure prints assumption_failed(...), which
+    # panther_ivy/_shared.py:43 maps to NON_COMPLIANT. But ivy_to_cpp.py:7139-7141
+    # suppresses the non-zero exit for _finalize, so READ THE PANTHER VERDICT,
+    # NEVER $?.
+    #
+    # The tag lives here rather than on the oracle in bgp_notification_message.ivy
+    # because that oracle is a per-value whitelist: what would make it *about*
+    # Malformed Attribute List is an acceptable_update_suberror(...) := true
+    # assignment, i.e. the assignment-witness class. This require instead names
+    # the specific subcode in a predicate over RECEIVED state, and subsumes
+    # liveness -- a silent IUT leaves the relation all-false and fails here.
+    require received_update_suberror(bgp_update_error_subcode.malformed_attribute_list); # [rfc4271:6.3:malformed_attribute_list]
+}

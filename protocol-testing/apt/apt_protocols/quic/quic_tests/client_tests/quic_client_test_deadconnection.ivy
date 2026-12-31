@@ -38,6 +38,7 @@ export tls_recv_event
 
 after init {
     slept := false;
+    stateless_reset.silent_close_expected := true;
 }
 
 before packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:quic_packet) {

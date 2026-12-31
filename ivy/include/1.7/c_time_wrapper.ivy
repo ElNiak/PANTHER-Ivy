@@ -170,7 +170,14 @@ module c_time_wrapper(timer) = {
 				std::cerr <<  "Timeout occurred. Sending SIGUSR3...\n";
 				//kill(getpid(), SIGUSR1);
 				//kill(getpid(), SIGUSR3);
+#ifdef __APPLE__
+				// macOS has no sigqueue(), and the SIGUSR3 handler reads its payload from
+				// si_value, which kill() leaves empty: fail clearly instead of crashing.
+				std::cerr << "sleep_signal: sigqueue() is not available on macOS\n";
+				_exit(EXIT_FAILURE);
+#else
 				sigqueue(getpid(), SIGUSR3, sigdata); //not implemented in shadow
+#endif
 			} else {
 				std::cerr << "Received signal "<< signum << "\n";
 				// Handle other signals as needed
@@ -374,7 +381,7 @@ module c_time_wrapper(timer) = {
 				// Set up a timer to expire in milliseconds (e.g., 1000 milliseconds or 1 second)
 				struct itimerval timer;
 				timer.it_value.tv_sec = i/1000;           // Initial timer value seconds
-				timer.it_value.tv_usec = 0; //i * 1000;    // Initial timer value microseconds (1000 milliseconds)
+				timer.it_value.tv_usec = (i % 1000) * 1000; // and the milliseconds below a second, in microseconds
 				timer.it_interval.tv_sec = 0;        // Interval timer value seconds (0 for a one-shot timer)
 				timer.it_interval.tv_usec = 0;       // Interval timer value microseconds
 
@@ -423,7 +430,7 @@ module c_time_wrapper(timer) = {
 				// Set up a timer to expire in milliseconds (e.g., 1000 milliseconds or 1 second)
 				struct itimerval timer;
 				timer.it_value.tv_sec = i/1000;           // Initial timer value seconds
-				timer.it_value.tv_usec = 0; //i * 1000;    // Initial timer value microseconds (1000 milliseconds)
+				timer.it_value.tv_usec = (i % 1000) * 1000; // and the milliseconds below a second, in microseconds
 				timer.it_interval.tv_sec = 0;        // Interval timer value seconds (0 for a one-shot timer)
 				timer.it_interval.tv_usec = 0;       // Interval timer value microseconds
 
@@ -458,7 +465,7 @@ module c_time_wrapper(timer) = {
 				// Set up a timer to expire in milliseconds (e.g., 1000 milliseconds or 1 second)
 				struct itimerval timer;
 				timer.it_value.tv_sec = i/1000;           // Initial timer value seconds
-				timer.it_value.tv_usec = 0; //i * 1000;    // Initial timer value microseconds (1000 milliseconds)
+				timer.it_value.tv_usec = (i % 1000) * 1000; // and the milliseconds below a second, in microseconds
 				timer.it_interval.tv_sec = 0;        // Interval timer value seconds (0 for a one-shot timer)
 				timer.it_interval.tv_usec = 0;       // Interval timer value microseconds
 

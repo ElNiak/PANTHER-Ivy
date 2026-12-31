@@ -370,9 +370,7 @@ before frame.stream_data_blocked.handle(f:frame.stream_data_blocked,scid:cid,dci
     }
 }
 
-# Generate max_data frames only for the environment process(es). Here, for
-# non-generated frames, we check that the max_data value doesn't decrease.
-# This is not forbidden, but it seems like a good thing to check.
+# Generate max_data frames only for the environment process(es).
 
 before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
     if _generating {
@@ -380,7 +378,8 @@ before frame.max_data.handle(f:frame.max_data,scid:cid,dcid:cid) {
         require f.pos = 4000;
     }
     else {
-        require ~(max_data_set(scid) & max_data_val(scid) > f.pos);
+        # A lower limit than before is accepted: "it is not an error to advertise a
+        # smaller limit, but the smaller limit has no effect." [rfc9000:4.1]
         var tp := trans_params(scid);
         if initial_max_data.is_set(tp) {
 # TEMORARY: commented out until fixed

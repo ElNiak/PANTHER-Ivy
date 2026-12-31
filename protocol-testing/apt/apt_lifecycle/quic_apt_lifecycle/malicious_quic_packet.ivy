@@ -381,11 +381,11 @@ around open_connection(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_packet) {
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
 
     if pkt.ptype = quic_packet_type.initial {
@@ -747,11 +747,11 @@ around malicious_packet_event(src:ip.endpoint,dst:ip.endpoint,pkt:packet.quic_pa
     # the "before" section cannot be accessed in the "after" section.
 
     var dcid := pkt.dst_cid;
-    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
     if cid_mapped(dcid) {
 	    dcid := cid_to_aid(dcid);
     };
+    var scid := pkt.src_cid if pkt.long else connected_to(dcid);
 
 
     # TODO: the following should not be here

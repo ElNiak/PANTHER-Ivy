@@ -3,8 +3,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from api.executor import IvyExecutor
-from api.types import CommandResult, ExecutionResult
+from ...api.executor import IvyExecutor
+from ...api.types import CommandResult, ExecutionResult
+
+# Starts a native command's shell. `subprocess.run` starts docker.
+NATIVE_RUN = f"{IvyExecutor.__module__}._run_in_own_session"
 
 
 class TestIvyExecutor:
@@ -33,7 +36,7 @@ class TestIvyExecutor:
         assert isinstance(result, ExecutionResult)
         assert result.target == "host"
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_native_execution_success(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -55,7 +58,7 @@ class TestIvyExecutor:
         assert result.stdout == "compiled ok"
         assert result.target == "host"
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_native_execution_failure(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=1,
@@ -76,7 +79,7 @@ class TestIvyExecutor:
         assert result.exit_code == 1
         assert "type mismatch" in result.stderr
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_native_command_not_found(self, mock_run):
         mock_run.side_effect = FileNotFoundError("ivyc not found")
 
@@ -153,6 +156,22 @@ class TestIvyExecutor:
         assert "--rm" in call_args
 
     @patch("subprocess.run")
+    def test_docker_run_uses_one_container(self, mock_run):
+        """The copy of a program needs the container in which ivyc made it."""
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        executor = IvyExecutor(docker_image="panther_ivy:latest")
+        executor._docker_available = True
+        executor._find_running_container = MagicMock(return_value=None)
+        executor._image_available = MagicMock(return_value=True)
+
+        commands = ["ivyc t.ivy", "cp t build/"]
+        executor.execute(CommandResult(commands, environment={}, working_dir="/opt"))
+
+        assert mock_run.call_count == 1
+        shell_text = mock_run.call_args[0][0][-1]
+        assert shell_text == "{ ivyc t.ivy\n} && { cp t build/\n}"
+
+    @patch("subprocess.run")
     def test_docker_run_volume_mount(self, mock_run):
         """Docker run should mount the workspace."""
         mock_run.return_value = MagicMock(
@@ -177,7 +196,7 @@ class TestIvyExecutor:
         vol_idx = call_args.index("-v")
         assert "/my/workspace:/workspace" in call_args[vol_idx + 1]
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_fallback_chain(self, mock_run):
         """When Docker not available, should fall back to native."""
         mock_run.return_value = MagicMock(
@@ -196,7 +215,7 @@ class TestIvyExecutor:
         result = executor.execute(cmd)
         assert result.target == "host"
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_multiple_commands_stop_on_failure(self, mock_run):
         """Multiple commands should stop at first failure."""
         mock_run.side_effect = [
@@ -217,7 +236,7 @@ class TestIvyExecutor:
         assert result.exit_code == 1
         assert mock_run.call_count == 2
 
-    @patch("subprocess.run")
+    @patch(NATIVE_RUN)
     def test_environment_variables_passed(self, mock_run):
         """Environment variables should be passed to subprocess."""
         mock_run.return_value = MagicMock(

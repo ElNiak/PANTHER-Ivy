@@ -213,7 +213,9 @@ object endpoint = {
                         # client_initial_dcil := ddcil;
                         iikm := ppkt.segment(6,6+ddcil); # dcid
                     };
-                    var ddcid : cid := bytes_to_cid(iikm);
+                    # The number only: in a short packet these bytes are no identifier.
+                    # Those of a long one are kept when it reaches reference_pkt_num.
+                    var ddcid : cid := net_prot.header_cid(iikm,false);
                     if src = ep_server &  ~initial_keys_set(ddcid) & server_initial_response & hijack_tls {
                         server_initial_response := false;
                         call tls_start_eavedrop_client_initial_response(src,dst,ppkt);
@@ -245,7 +247,9 @@ object endpoint = {
                             client_initial_dcil := dcil;
                             ikm := ppkt.segment(6,6+dcil); # dcid
                         };
-                        var dcid : cid := bytes_to_cid(ikm);
+                        # The number only: in a short packet these bytes are no identifier,
+                        # and reference_pkt_num keeps those of a long one.
+                        var dcid : cid := net_prot.header_cid(ikm,false);
 
                         if res.ok & hijack_tls {
                             is_enc := false;
@@ -830,7 +834,9 @@ object endpoint = {
                                 client_initial_dcil := dcil;
                                 ikm := ppkt.segment(6,6+dcil); # dcid
                             };
-                            var dcid : cid := bytes_to_cid(ikm);
+                            # The number only: in a short packet these bytes are no identifier,
+                            # and reference_pkt_num keeps those of a long one.
+                            var dcid : cid := net_prot.header_cid(ikm,false);
                             total_data_received := total_data_received + ppkt.size;
                             # if total_data_received > 3 * total_data_sent { # Only for server
                             #     call show_data_received(total_data_received);
@@ -1007,7 +1013,9 @@ object endpoint = {
                                 client_initial_dcil := dcil;
                                 ikm := ppkt.segment(6,6+dcil); # dcid
                             };
-                            var dcid : cid := bytes_to_cid(ikm);
+                            # The number only: in a short packet these bytes are no identifier,
+                            # and reference_pkt_num keeps those of a long one.
+                            var dcid : cid := net_prot.header_cid(ikm,false);
                             total_data_received := total_data_received + ppkt.size;
                             # if total_data_received > 3 * total_data_sent { # Only for server
                             #     call show_data_received(total_data_received);

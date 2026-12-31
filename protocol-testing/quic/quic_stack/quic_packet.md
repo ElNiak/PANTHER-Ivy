@@ -1855,9 +1855,13 @@ for tests where we check that the implementation behave well if not present
     }
 
     if ack_delay_exponent.is_set(trans_params(scid)) {
-        require ack_delay_exponent.value(trans_params(scid)).exponent_8 <= 20;
-        ack_delay_exponent_tp := ack_delay_exponent.value(trans_params(scid)).exponent_8;
-        call show_ack_delay_exponent(ack_delay_exponent_tp);
+        var exponent := ack_delay_exponent.value(trans_params(scid)).exponent_8;
+        require ack_delay_exponent_allowed(scid,exponent);
+        # An invalid one decodes nothing
+        if exponent <= 20 {
+            ack_delay_exponent_tp := exponent;
+            call show_ack_delay_exponent(ack_delay_exponent_tp);
+        }
     }
 
 ```
@@ -1946,6 +1950,10 @@ save server TPs
             call tls_api.upper.save_active_connection_id_limit(active_connection_id_limit.value(trans_params(scid)).stream_pos_32);
         };
     }
+}
+
+action ack_delay_exponent_allowed(scid:cid,exponent:microseconds) returns (ok:bool) = {
+    ok := exponent <= 20
 }
 
 import action show_enc_level(e:quic_packet_type)

@@ -14,7 +14,9 @@ parameters:
     description: "Directory where the Ivy QUIC tests are stored (default: quic_tests/)"
   seed:
     value: 0
-    description: "Seed for the random generator (default: 0)"
+    # A seed repeats the tester's random draws, not the whole run: the timing of
+    # the packets, the encryption keys and each new compile of the tester differ
+    description: "Seed of the tester's random draws, from 1 to 2147483647 (default: 0, a new one for each run, which PANTHER logs)"
   the_cid:
     value: "1"
     description: "Client Initial connection ID (default: 0)"
@@ -39,6 +41,22 @@ parameters:
   client_addr:
     value: "@{client_service:ip:decimal}"
     description: "Client address (dynamically resolved based on network environment)"
+  # The early-data test, quic_server_test_0rtt, makes two connections to one
+  # server. Its second one takes the four values that end in _2 in place of the
+  # ones above: the first connection is never closed, so with the same ports and
+  # connection IDs the server could take the second one's packets for it.
+  the_cid_2:
+    value: "2"
+    description: "Client Initial connection ID of the second connection"
+  server_cid_2:
+    value: "11"
+    description: "Server connection ID of the second connection"
+  client_port_2:
+    value: 4999
+    description: "Client port of the second connection"
+  client_port_alt_2:
+    value: 4446
+    description: "Client port alternative of the second connection"
 server:
   the_cid: "1"
   iversion: "1"

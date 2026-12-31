@@ -29,33 +29,6 @@ after init {
 }
 
 ```
-Generate max_streams frames only for the environment process(es).
-
-  Endpoints MUST NOT exceed the limit set by their peer.  An endpoint
-  that receives a frame with a stream ID exceeding the limit it has
-  sent MUST treat this as a connection error of type STREAM_LIMIT_ERROR
-  (Section 11).
-
-```
-before frame.max_streams.handle(f:frame.max_streams,scid:cid,dcid:cid) {
-    if _generating {
-        require scid = the_cid;
-        var tp := trans_params(scid);
-        if initial_max_stream_id_bidi.is_set(tp) {
-                require f.id > initial_max_stream_id_bidi.value(tp).stream_id_16;
-        }
-    }
-}
-
-
-before frame.streams_blocked.handle(f:frame.streams_blocked,scid:cid,dcid:cid) {
-    if _generating {
-        require client.ep.addr ~= 0;
-        require scid = the_cid;
-    }
-}
-
-```
 The protocol specification describes all the events occurring the
 system at all protocol layers. When constructing the test mirror,
 however, we need to generate only events that are outputs of the
@@ -68,41 +41,18 @@ them to relevant parameter values.
 To restrict the generated events, we use the built-in predicate
 "_generating" that is true if this is a generated event.
 
-This is the mirror constraint for the stream frame protocol. We add
-some requirements to make the tests more interesting. In particular,
-we don't want the tester to produce lots of tiny frames (or empty
-ones) so we require that a stream frame send all of the available
-stream data.
-
-TODO: We reuquire tje `off` and `len` bits to be true. Maybe these should
-determined in the low-level packet encoding stage.
-
-  Endpoints MUST NOT exceed the limit set by their peer.  An endpoint
-  that receives a frame with a stream ID exceeding the limit it has
-  sent MUST treat this as a connection error of type STREAM_LIMIT_ERROR
-  (Section 11).
+```
+include ivy_quic_stream_beyond_the_peers_limit
 
 ```
-before frame.stream.handle(f:frame.stream,scid:cid,dcid:cid,e:quic_packet_type) {
-    if _generating {
-        require scid = the_cid;
-        require connected(the_cid) & dcid = connected_to(the_cid);
-	var tp := trans_params(dcid);
-	if initial_max_stream_id_bidi.is_set(tp) {
-        	require f.id > initial_max_stream_id_bidi.value(tp).stream_id_16 ;
-	};
-        require f.len & f.off;
-        require f.length > 0;
-        require f.offset = stream_length(dcid,f.id);
-        require f.length = (stream_app_data_end(dcid,f.id)) - f.offset;
-    }
-}
+This test provokes STREAM_LIMIT_ERROR. Before the stream beyond the limit it is wrong.
+
+```
+after expected_error(ec:error_code) returns (ok:bool) { ok := error_fits(ec,0x4) & opened_a_stream_beyond }
 
 before frame.connection_close.handle(f:frame.connection_close,scid:cid,dcid:cid) {
     if _generating {
         require scid = the_cid;
-    } else {
-        require is_stream_limit_error
     }
 }
 
@@ -120,7 +70,6 @@ export frame.stream.handle
 export frame.crypto.handle
 export frame.path_response.handle
 export packet_event
-export client_send_event
 export tls_recv_event
 
 ```
@@ -143,7 +92,9 @@ action with additional checks.
 export action _finalize = {
 ```
 chris TODO
+Only the expected close leaves an error behind: any other one has failed.
 ```
-    require is_stream_limit_error;
+    require ~is_no_error | ~peer_read_the_stream_beyond;
+    call say_when_no_stream_was_beyond
 }
 ```
